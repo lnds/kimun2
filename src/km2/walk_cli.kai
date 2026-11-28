@@ -78,7 +78,9 @@ pub fn common(c: cli.Context, cfg: Config) : Result[Common, String] / Stderr {
     include_ext: selection.normalized(include),
     exclude_ext: selection.normalized(exclude ++ cfg.exclude_extensions),
     exclude_dirs: cli.texts(c, "exclude-dir") ++ cfg.exclude_dirs,
-    globs: compiled(cli.texts(c, "exclude") ++ cfg.exclude_patterns, exclude_warning)
+    globs: compiled(cli.texts(c, "exclude") ++ cfg.exclude_patterns, exclude_warning),
+    submodules: cfg.submodules,
+    left_out: []
   }
   Ok(Common {
     root: cli.argument(c, "PATH") ?? ".",
@@ -125,22 +127,24 @@ fn reasons(o: Common, modules: [String], p: String) : [String] / File =
     ++ (if rust_tests.in_test_module(p, modules) { ["test module"] } else { [] })
     ++ kind_reason(o, p)
 
-#[doc("`--list-excluded`: the files the filters leave out, each with its reasons, and their count.")]
+#[doc("`--list-excluded`: the repositories nested in the tree the walk stops at, then the files the filters leave out, each with its reasons, and their count.")]
 pub fn list_excluded(o: Common) : String / File + Env {
-  let everything = walk.files(o.root, false, selection.EMPTY).files
+  let open = Filter { ...selection.EMPTY, submodules: o.filter.submodules }
+  let everything = walk.files(o.root, false, open)
   let modules = if o.exclude_tests {
     sources.test_modules(
-      sources.files(o.root, false, selection.EMPTY, Selection { chosen: None, declared: [] }).sources
+      sources.files(o.root, false, open, Selection { chosen: None, declared: [] }).sources
     )
   } else {
     []
   }
-  let lines = everything
+  let lines = everything.files
     || (p => match reasons(o, modules, p) {
       [] -> []
       rs -> ["#{selection.relative(o.root, p)} (#{string.join(rs, ", ")})"]
     })
-  string.join([...lines, "", "#{list.length(lines)} file(s) excluded"], "\n")
+  let nested = everything.nested | (d => "#{d}/ (nested repository)")
+  string.join([...nested, ...lines, "", "#{list.length(lines)} file(s) excluded"], "\n")
 }
 
 #[doc("The warning km gives once when the repository is a shallow clone.")]

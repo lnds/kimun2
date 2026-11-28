@@ -83,16 +83,25 @@ fn strip_dots(s: String) : String = match string.drop_prefix(s, ".") {
 pub fn normalized(values: [String]) : [String] =
   values | (v => string.to_lower_unicode(strip_dots(v))) |> list.filter(v => v != "")
 
-#[doc("What the user excludes: extensions, directory names and globs, and the extensions kept when `--include-ext` is given.")]
+#[doc("What the user excludes: extensions, directory names and globs, and the extensions kept when `--include-ext` is given; whether the walk goes into repositories nested in the tree, and the directories, relative to the root, it leaves out whatever else it reads.")]
 pub type Filter = {
   include_ext: [String],
   exclude_ext: [String],
   exclude_dirs: [String],
-  globs: [Glob]
+  globs: [Glob],
+  submodules: Bool,
+  left_out: [String]
 }
 
-#[doc("A filter that excludes nothing.")]
-pub const EMPTY : Filter = Filter { include_ext: [], exclude_ext: [], exclude_dirs: [], globs: [] }
+#[doc("A filter that excludes nothing but the repositories nested in the tree.")]
+pub const EMPTY : Filter = Filter {
+  include_ext: [],
+  exclude_ext: [],
+  exclude_dirs: [],
+  globs: [],
+  submodules: false,
+  left_out: []
+}
 
 fn listed(values: [String], ext: String) : Bool = list.contains(values, string.to_lower(ext))
 
