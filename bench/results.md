@@ -19,6 +19,23 @@ Machine: Apple M3 Max, 16 cores. km 0.49.0. km2 0.1.0, single-threaded. Inputs: 
 
 Time is within budget; memory is not, and it is `mi`'s excess, which is `hal`'s: `miv` reads a file exactly as `mi` does, one parse and the `hal` and `cycom` captures held at once, and adds a count of the comment lines `mi` already classifies. In the same session km2 `mi` took 712 ms and 28.0 MB on `cargo/src` and 487 ms and 32.7 MB on `plausible/lib`; peak RSS moves by several MB between runs of the same command, with the two fibers that parse.
 
+## `cogcom` over tree-sitter, Rust, Elixir and Kaikai, on kaikai 0.201.5 (out of budget on Elixir and on km2's own source)
+
+`bench/compare.sh` (median of 10 warm runs, peak RSS from `/usr/bin/time -l`), `km cogcom --include-ext rs`, `ex` or `kai` and the same for km2, on a machine under load (load average 4.7 to 5.9). km 0.53.0. Inputs as for `hal` below: `lnds/kimun` at `8bb7886` (`src`), `rust-lang/cargo` at `9b87fe4` (`src`), `phoenixframework/phoenix` at `37d3421` (`lib`), `plausible/analytics` at `e83d0ba` (`lib`), the kaikai stdlib at `0990eea3e` and km2's own `src`. `cycom` was measured in the same session for reference.
+
+| Input | km time | km RSS | km2 time | km2 RSS | time | RSS | km2 `cycom` time |
+|---|---|---|---|---|---|---|---|
+| `kimun/src` | 223 ms | 13.6 MB | 292 ms | 18.9 MB | 1.31× | 1.39× | 219 ms |
+| `cargo/src` | 407 ms | 15.0 MB | 453 ms | 21.1 MB | 1.11× | 1.41× | 308 ms |
+| `phoenix/lib` | 73 ms | 12.5 MB | 143 ms | 21.7 MB | 1.97× | 1.74× | 107 ms |
+| `plausible/lib` | 274 ms | 13.1 MB | 362 ms | 23.7 MB | 1.32× | 1.81× | 276 ms |
+| kaikai stdlib | 83 ms | 12.6 MB | 116 ms | 18.2 MB | 1.40× | 1.44× | 86 ms |
+| km2 `src` | 49 ms | 11.8 MB | 78 ms | 14.2 MB | 1.59× | 1.20× | 56 ms |
+
+Each file is parsed once and two queries run over the tree: `cycom`'s, for the functions, and `cogcom`'s. What `cogcom` adds over `cycom` is the second query; its analysis in kaikai is a few milliseconds (on `phoenix/lib`, 216 ms with the analysis and 213 ms without it, in an earlier version). Memory on Elixir is out of budget as it is for `cycom`, `hal` and `mi`.
+
+The query was first written with a field matched against alternatives of anonymous tokens (`operator: ["and" "or" "&&" "||"]`) and with patterns that nest a boolean expression inside another to tell an operand from a separate sequence. In tree-sitter both are expensive on the Elixir grammar: on `phoenix/lib` the command took 216 ms (2.97×), 95 ms of it in the query. Reading the operator with a wildcard and a predicate (`operator: _ @operator` and `#any-of?`), capturing a rescue's block and parentheses as single nodes, and telling an operand from its range (an operand shares an end with its operator's expression) brought it to 143 ms with the same counts on kimun, cargo, the kaikai stdlib and hexpm.
+
 ## `mi` over tree-sitter, Rust, Elixir and Kaikai, on kaikai 0.201.3 (out of budget on memory)
 
 `bench/compare.sh` (median of 10 warm runs, peak RSS from `/usr/bin/time -l`), `km mi --include-ext rs`, `ex` or `kai` and the same for km2, on a machine under load (load average 5.9). km 0.53.0. Inputs as for `hal` below: `lnds/kimun` at `8bb7886` (`src`, 261 files), `rust-lang/cargo` at `9b87fe4` (`src`, 253 files), `phoenixframework/phoenix` at `37d3421` (`lib`, 73 files), `plausible/analytics` at `e83d0ba` (`lib`, 536 files), the kaikai stdlib at `0990eea3e` (94 files) and km2's own `src`.
