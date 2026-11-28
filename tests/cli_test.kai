@@ -46,7 +46,8 @@ test "a format outside the list and conflicting extension flags are usage errors
 test "a command that fails is reported as km reports it: `error:` and exit code 1" {
   let r = quiet(["hal", "--format", "codeclimate", "fixtures/mi/same"])
   assert r.code == 1
-  assert r.err == [
-    "error: --format github and --format codeclimate are only supported by cycom, cogcom, smells, impact, docs refs and infra smells"
-  ]
+  assert r.err
+    == [
+      "error: --format github and --format codeclimate are only supported by cycom, cogcom, smells, impact, docs refs and infra smells"
+    ]
 }
