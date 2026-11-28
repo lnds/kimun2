@@ -1,4 +1,5 @@
 import ahu.cli
+import ahu.cli.{Invoke}
 import km2.age
 import km2.authors
 import km2.churn
@@ -53,6 +54,14 @@ fn resolved(argv: [String]) : Int / Stdout + Stderr + File + Env + Process + Clo
     Err(error) -> {
       Stderr.eprint("error: #{cli.error_message(error)}")
       USAGE_ERROR
+    }
+    # A command that fails is reported as `error: ...` too, with exit code 1.
+    Ok(Invoke(command, context)) -> match cli.execute(Invoke(command, context)) {
+      Ok(_) -> 0
+      Err(message) -> {
+        Stderr.eprint("error: #{message}")
+        1
+      }
     }
     Ok(_) -> cli.run_argv(application(), argv)
   }
