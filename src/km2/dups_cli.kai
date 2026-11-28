@@ -40,11 +40,21 @@ fn ratio_option(c: cli.Context) : Result[Option[Real], String] =
     }
   }
 
+# A count option, which km reads as an unsigned integer.
+fn count_option(c: cli.Context, name: String, value: String) : Result[Option[Int], String] =
+  match cli.integer(c, name) {
+    Some(n) if n < 0 ->
+      Err("invalid value '#{n}' for '--#{name} <#{value}>': invalid digit found in string")
+    other -> Ok(other)
+  }
+
 fn settings(c: cli.Context, cfg: Config) : Result[Settings, String] {
   let ratio = ratio_option(c)!
+  let min_lines = count_option(c, "min-lines", "MIN_LINES")!
+  let max_duplicates = count_option(c, "max-duplicates", "N")!
   Ok(Settings {
-    min_lines: cli.integer(c, "min-lines") ?? cfg.dups_min_lines ?? DEFAULT_MIN_LINES,
-    max_duplicates: match cli.integer(c, "max-duplicates") {
+    min_lines: min_lines ?? cfg.dups_min_lines ?? DEFAULT_MIN_LINES,
+    max_duplicates: match max_duplicates {
       Some(n) -> Some(n)
       None -> cfg.dups_max_duplicates
     },
