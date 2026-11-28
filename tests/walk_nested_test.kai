@@ -1,0 +1,69 @@
+import fs.dir
+import fs.file
+import path
+import km2.git
+import km2.selection
+import km2.selection.{Filter}
+import km2.walk
+
+fn scratch() : String / File + Env + Process =
+  string.trim(git.run_program("mktemp", ["-d", path.join(dir.temp_dir(), "km2-test.XXXXXX")]) ?? "")
+
+fn put(root: String, rel: String, text: String) : Unit / File + Process {
+  let p = path.join(root, rel)
+  git.run_program("mkdir", ["-p", path.dirname(p)]) |> ignore
+  file.write(p, text) |> ignore
+}
+
+fn relative(root: String, files: [String]) : [String] = files | (p => selection.relative(root, p))
+
+# A tree in a repository, with a clone kept inside it.
+fn tree() : String / File + Env + Process {
+  let root = scratch()
+  put(root, ".git/HEAD", "ref: refs/heads/main\n")
+  put(root, "lib/a.rs", "fn a() {}\n")
+  put(root, "vendored/.git", "gitdir: elsewhere\n")
+  put(root, "vendored/b.rs", "fn b() {}\n")
+  root
+}
+
+fn removed(root: String) : Unit / Process = git.run_program("rm", ["-rf", root]) |> ignore
+
+test "the walk stops at a repository nested in the tree and says where" {
+  let root = tree()
+  let found = walk.files(root, false, selection.EMPTY)
+  assert found.nested == ["vendored"]
+  assert relative(root, found.files) == ["lib/a.rs"]
+  removed(root)
+}
+
+test "a walk that reads submodules goes into it" {
+  let root = tree()
+  let found = walk.files(root, false, Filter { ...selection.EMPTY, submodules: true })
+  assert found.nested == []
+  assert list.contains(relative(root, found.files), "vendored/b.rs")
+  removed(root)
+}
+
+test "a directory left out is not read, whatever else the walk reads" {
+  let root = tree()
+  let found = walk.files(
+    root,
+    false,
+    Filter { ...selection.EMPTY, submodules: true, left_out: ["vendored"] }
+  )
+  assert relative(root, found.files) == ["lib/a.rs"]
+  removed(root)
+}
+
+test "outside a repository, the first one met is read and the ones inside it are nested" {
+  let root = scratch()
+  put(root, "app/.git/HEAD", "ref: refs/heads/main\n")
+  put(root, "app/a.rs", "fn a() {}\n")
+  put(root, "app/deps/x/.git", "gitdir: elsewhere\n")
+  put(root, "app/deps/x/b.rs", "fn b() {}\n")
+  let found = walk.files(root, false, selection.EMPTY)
+  assert found.nested == ["app/deps/x"]
+  assert relative(root, found.files) == ["app/a.rs"]
+  removed(root)
+}

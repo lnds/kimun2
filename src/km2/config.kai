@@ -24,7 +24,8 @@ pub type Config = {
   tc_min_strength: Option[Real],
   dups_min_lines: Option[Int],
   dups_max_duplicates: Option[Int],
-  dups_max_dup_ratio: Option[Real]
+  dups_max_dup_ratio: Option[Real],
+  submodules: Bool
 }
 
 #[doc("The configuration of a project without `.kimun.toml`.")]
@@ -40,7 +41,8 @@ pub const DEFAULT : Config = Config {
   tc_min_strength: None,
   dups_min_lines: None,
   dups_max_duplicates: None,
-  dups_max_dup_ratio: None
+  dups_max_dup_ratio: None,
+  submodules: false
 }
 
 type Table = [Pair[String, TomlValue]]
@@ -62,7 +64,8 @@ const SHAPES : [(String, [(String, Shape)])] = [
     "kinds",
     [("separate", SFlag), ("code", STexts), ("docs", STexts), ("infra", STexts), ("data", STexts)]
   ),
-  ("docs", [("covers", STextMap), ("ignore", STexts)])
+  ("docs", [("covers", STextMap), ("ignore", STexts)]),
+  ("walk", [("submodules", SFlag)])
 ]
 
 fn is_text(v: TomlValue) : Bool = match v {
@@ -158,7 +161,8 @@ fn of_table(root: Table) : Config =
     tc_min_strength: real_value(root, "tc", "min_strength"),
     dups_min_lines: count(root, "dups", "min_lines"),
     dups_max_duplicates: count(root, "dups", "max_duplicates"),
-    dups_max_dup_ratio: real_value(root, "dups", "max_dup_ratio")
+    dups_max_dup_ratio: real_value(root, "dups", "max_dup_ratio"),
+    submodules: flag(root, "walk", "submodules")
   }
 
 #[doc("Reads a configuration's text: `None` when it is not TOML or a value has the wrong type.")]
