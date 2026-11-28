@@ -41,7 +41,7 @@ differences, and where each is handled:
 | Usage error exit code | 2 | 1 | 2, in `src/km2/cli.kai` |
 | No command given | help on stderr, exit 2 | help on stdout, exit 0 | as km, in `src/km2/cli.kai` |
 | Short version flag | `-V` | `-v` | open: needs ahu.cli to name the short flag |
-| Error message prefix | `error:` | `Error:` | `error:`, in `src/km2/cli.kai` |
+| Error message prefix | `error:` | `Error:` | `error:`, in `src/km2/cli.kai`, for usage errors and failing commands |
 
 A gap ahu.cli cannot express is raised upstream on ahu, not parsed
 around here.
