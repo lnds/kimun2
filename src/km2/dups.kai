@@ -99,13 +99,6 @@ fn line_id(ix: Index, loc: Loc) : Int = vec.get(vec.get(ix.ids, loc.fst), loc.sn
 
 fn line_count_of(ix: Index, f: Int) : Int = vec.length(vec.get(ix.ids, f))
 
-# A bijection that carries every bit of a key into its low bits: the
-# stdlib hashes an `Int` as itself and picks a bucket by its low bits.
-fn spread(x: Int) : Int {
-  let m = x * (-7046029254386353131)
-  bit_xor(m, bit_ushr(m, 32))
-}
-
 fn window_hash(row: Vec[Int], i: Int, end: Int, h: Int) : Int =
   if i >= end { h } else { window_hash(row, i + 1, end, h * 1000003 + vec.get(row, i)) }
 
@@ -156,7 +149,7 @@ fn put_windows(
     let here = if vec.get(again, vec.get(row, i)) { run + 1 } else { 0 }
     if here >= size {
       let o = i - size + 1
-      let h = spread(window_hash(row, o, i + 1, 17))
+      let h = window_hash(row, o, i + 1, 17)
       hashmap.put(by_hash, h, [(f, o), ...hashmap.get(by_hash, h) ?? []])
     } else {
       ()
@@ -264,7 +257,7 @@ fn backward(
 ) : ([Loc], Int) / Mutable =
   if list.all(locs, l => l.snd > 0) and agree(ix, shifted(locs, -1)) {
     let prev = shifted(locs, -1)
-    hashset.add(seen, spread(location_key(prev)))
+    hashset.add(seen, location_key(prev))
     backward(ix, prev, seen, steps + 1)
   } else {
     (locs, steps)
@@ -284,7 +277,7 @@ fn forward(
   let next_lines = shifted(locs, size)
   if list.all(next_lines, l => has_line(ix, l)) and agree(ix, next_lines) {
     let next = shifted(locs, 1)
-    hashset.add(seen, spread(location_key(next)))
+    hashset.add(seen, location_key(next))
     forward(ix, next, size, seen, steps + 1)
   } else {
     steps
@@ -323,10 +316,10 @@ fn group(ix: Index, starts: [Loc], size: Int) : Group =
   }
 
 fn grown(ix: Index, locs: [Loc], size: Int, seen: hashset.HashSet[Int]) : [Group] / Mutable =
-  if hashset.contains(seen, spread(location_key(locs))) {
+  if hashset.contains(seen, location_key(locs)) {
     []
   } else {
-    hashset.add(seen, spread(location_key(locs)))
+    hashset.add(seen, location_key(locs))
     let (starts, back) = backward(ix, locs, seen, 0)
     let block = size + back + forward(ix, locs, size, seen, 0)
     match without_overlaps(starts, block) {
