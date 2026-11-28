@@ -1,0 +1,17 @@
+cogcom fixtures/cogcom/same
+cogcom --per-function fixtures/cogcom/same
+cogcom --format json fixtures/cogcom/same
+cogcom --format short fixtures/cogcom/same
+cogcom --format terse fixtures/cogcom/same
+cogcom --format github fixtures/cogcom/same
+cogcom --format codeclimate fixtures/cogcom/same
+cogcom --format gitlab fixtures/cogcom/same
+cogcom --sort-by max fixtures/cogcom/same
+cogcom --sort-by avg --format json fixtures/cogcom/same
+cogcom --min-complexity 4 --per-function fixtures/cogcom/same
+cogcom --min-complexity 8 fixtures/cogcom/same
+cogcom --top 1 fixtures/cogcom/same
+cogcom --top 2 --format json fixtures/cogcom/same
+cogcom --format github --min-complexity 5 fixtures/cogcom/same
+cogcom --format codeclimate --min-complexity 10 fixtures/cogcom/same
+cogcom --include-ext rs fixtures/cogcom/same

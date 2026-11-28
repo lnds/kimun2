@@ -1,0 +1,15 @@
+fn pick(t: Int) : Int = match t {
+  n if n > 0 -> n
+  _ -> 0
+}
+
+fn run() : Int =
+  handle {
+    if true { 1 } else { 2 }
+  } with Foo {
+    op(resume) -> resume(1)
+  }
+
+effect Foo {
+  op() : Int
+}

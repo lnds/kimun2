@@ -1,0 +1,8 @@
+fn guarded(t: Int) : Int {
+  match t {
+    n if n > 0 -> {
+      if n > 9 { 1 } else { 2 }
+    }
+    _ -> 0
+  }
+}

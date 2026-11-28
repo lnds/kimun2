@@ -1,0 +1,211 @@
+# `cogcom`: cognitive complexity per function, SonarSource's method as km
+# counts it. A file's `cycom` captures give its functions; its `cogcom`
+# captures give the increments, what nests and the boolean operators. The
+# code outside every function is one more entry, `<file>`.
+
+import collections.set
+import km2.cycom
+import km2.cycom.{FileCycom}
+import km2.function_walk
+import km2.syntax.{Capture}
+
+#[doc("SonarQube's bands, as km names them.")]
+pub type CogcomLevel = CgSimple | CgModerate | CgComplex | CgVeryComplex | CgExtreme
+
+#[doc("The band a complexity falls in: up to 4, 9, 14, 24, and above.")]
+pub fn level_of(c: Int) : CogcomLevel =
+  if c <= 4 {
+    CgSimple
+  } else if c <= 9 {
+    CgModerate
+  } else if c <= 14 {
+    CgComplex
+  } else if c <= 24 {
+    CgVeryComplex
+  } else {
+    CgExtreme
+  }
+
+# What a function, or the code outside them, has counted: its score, the
+# ends of the nests open around the walk, innermost first, the sequences
+# open with the operator each read last, the runs of macro tokens open,
+# and the end of the run whose next brace is a keyword's block (-1 for
+# none).
+type Frame = { score: Int, nests: [Int], seqs: [(Int, String)], tokens: [Int], pending: Int }
+
+const EMPTY : Frame = Frame { score: 0, nests: [], seqs: [], tokens: [], pending: -1 }
+
+fn open_nests(ends: [Int], at: Int) : [Int] = match ends {
+  [e, ...rest] if e <= at -> open_nests(rest, at)
+  _ -> ends
+}
+
+# A brace among macro tokens is the block of the keyword before it in
+# the same run.
+fn brace(f: Frame, c: Capture) : Frame =
+  if c.to <= f.pending { Frame { ...f, nests: [c.to, ...f.nests], pending: -1 } } else { f }
+
+fn open_seqs(seqs: [(Int, String)], at: Int) : [(Int, String)] = match seqs {
+  [(e, _), ...rest] if e <= at -> open_seqs(rest, at)
+  _ -> seqs
+}
+
+fn scored(f: Frame, d: Int) : Frame = Frame { ...f, score: f.score + d }
+
+# An operator adds one where its sequence starts or changes operator.
+fn operator(f: Frame, op: String) : Frame = match f.seqs {
+  [(to, last), ...rest] ->
+    Frame { ...f, score: f.score + (if last == op { 0 } else { 1 }), seqs: [(to, op), ...rest] }
+  [] -> scored(f, 1)
+}
+
+# A separator ends the sequence it is in: the next operator starts one.
+fn operator_ends(f: Frame) : Frame = match f.seqs {
+  [(to, _), ...rest] -> Frame { ...f, seqs: [(to, ""), ...rest] }
+  [] -> f
+}
+
+fn counted(f: Frame, c: Capture, src: String) : Frame {
+  let g = Frame {
+    ...f,
+    nests: open_nests(f.nests, c.from),
+    seqs: open_seqs(f.seqs, c.from),
+    tokens: open_nests(f.tokens, c.from)
+  }
+  match c.name {
+    "structural" -> scored(g, 1 + list.length(g.nests))
+    "clause" -> scored(g, if g.nests == [] { 1 } else { list.length(g.nests) })
+    "hybrid" -> scored(g, 1)
+    "fundamental" -> scored(g, 1)
+    "nest" -> Frame { ...g, nests: [c.to, ...g.nests] }
+    "tokens" -> Frame { ...g, tokens: [c.to, ...g.tokens] }
+    "opens" -> Frame { ...g, pending: list.head(g.tokens) ?? (-1) }
+    "brace" -> brace(g, c)
+    "sequence" -> Frame { ...g, seqs: [(c.to, ""), ...g.seqs] }
+    "operator" -> operator(g, string.slice(src, c.from, c.to - c.from))
+    "separator" -> operator_ends(g)
+    _ -> g
+  }
+}
+
+# What the `cycom` query tells this count: where functions are and
+# what is code.
+fn structure(c: Capture) : Bool = match c.name {
+  "function" -> true
+  "name" -> true
+  "scope" -> true
+  "ignore" -> true
+  "item" -> true
+  "comment" -> true
+  _ -> false
+}
+
+fn counts(c: Capture) : Bool = (not structure(c)) and c.name != "head"
+
+# The captures outside every function head, but what names the function.
+fn headless(caps: [Capture], to: Int, acc: [Capture]) : [Capture] = match caps {
+  [] -> list.reverse(acc)
+  [c, ...cs] ->
+    if c.name == "head" {
+      headless(cs, if c.to > to { c.to } else { to }, acc)
+    } else if c.from < to and counts(c) {
+      headless(cs, to, acc)
+    } else {
+      headless(cs, to, [c, ...acc])
+    }
+}
+
+# Whether `x`, read from a sequence outwards, goes on with the sequence
+# around it: through the parentheses it is in and a negation that ends
+# with them, up to a sequence it is an operand of. An operand shares an
+# end with its operator's expression; one that binds tighter would need
+# parentheses.
+fn goes_on(x: Capture, around: [Capture]) : Bool = match around {
+  [] -> false
+  [e, ...rest] ->
+    if e.from == x.from and e.to == x.to {
+      goes_on(x, rest)
+    } else {
+      match e.name {
+        "group" -> goes_on(e, rest)
+        "negation" -> e.to == x.to and goes_on(e, rest)
+        "sequence" -> e.from == x.from or e.to == x.to
+        _ -> false
+      }
+    }
+}
+
+fn closed_before(open: [Capture], at: Int) : [Capture] = match open {
+  [e, ...rest] if e.to <= at -> closed_before(rest, at)
+  _ -> open
+}
+
+# The sequences that go on with the one around them, from the sequences,
+# parentheses and negations outer first.
+fn chained(caps: [Capture], open: [Capture], acc: [(Int, Int)]) : [(Int, Int)] = match caps {
+  [] -> acc
+  [c, ...cs] -> {
+    let around = closed_before(open, c.from)
+    let more =
+      if c.name == "sequence" and goes_on(c, around) { [(c.from, c.to), ...acc] } else { acc }
+    chained(cs, [c, ...around], more)
+  }
+}
+
+fn grouping(c: Capture) : Bool = c.name == "sequence" or c.name == "group" or c.name == "negation"
+
+fn outer_first(a: Capture, b: Capture) : Int =
+  if a.from != b.from { a.from - b.from } else { b.to - a.to }
+
+# A `hybrid` stands in for the `structural` on its node, and a sequence
+# that goes on with the one around it is none of its own.
+fn resolved(caps: [Capture]) : [Capture] {
+  let hybrid = set.from(caps |? (c => c.name == "hybrid") | .from)
+  let joined = set.from(chained(caps |? grouping |> list.sort_by(outer_first), [], []))
+  caps
+    |? (c => match c.name {
+      "structural" -> not set.contains(hybrid, c.from)
+      "sequence" -> not set.contains(joined, (c.from, c.to))
+      _ -> true
+    })
+}
+
+# At one byte, a function opens before what it holds, a nest or a
+# sequence after the keyword that starts it, and the outer of two nodes
+# first.
+fn rank(c: Capture) : Int = match c.name {
+  "function" -> 0
+  "scope" -> 0
+  "nest" -> 2
+  "sequence" -> 2
+  "tokens" -> 2
+  _ -> 1
+}
+
+fn ordered(a: Capture, b: Capture) : Int =
+  if a.from != b.from {
+    a.from - b.from
+  } else if rank(a) != rank(b) {
+    rank(a) - rank(b)
+  } else {
+    b.to - a.to
+  }
+
+#[doc("A file's cognitive complexity from its source, the line ranges left out (tests), and its `cycom` and `cogcom` captures; none when it has no code.")]
+pub fn analyze(
+  path: String,
+  language: String,
+  src: String,
+  excluded: [(Int, Int)],
+  functions: [Capture],
+  increments: [Capture]
+) : Option[FileCycom] {
+  let read = cycom.kept((functions |? structure) ++ increments, excluded)
+  if not cycom.has_code(read) {
+    None
+  } else {
+    let ordered_caps = headless(read, 0, []) |> resolved |> list.sort_by(ordered)
+    let (found, out) = function_walk.walk(ordered_caps, src, EMPTY, (f, c) => counted(f, c, src))
+    Some(cycom.summed(path, language, found, f => f.score, out.score, out.score > 0))
+  }
+}

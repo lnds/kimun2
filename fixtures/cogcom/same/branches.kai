@@ -1,0 +1,43 @@
+fn sign(x: Int) : Int = if x > 0 { 1 } else { 0 }
+
+fn grade(x: Int) : Int {
+  if x > 90 {
+    match x {
+      100 -> if x == 100 { 1 } else { 2 }
+      _ -> 3
+    }
+  } else if x > 50 {
+    4
+  } else {
+    5
+  }
+}
+
+fn pick(a: Int, b: Int) : Int {
+  case 0, _ -> 1
+  case _, 0 -> {
+    if a > b { a } else { b }
+  }
+  case n, _ when n > 9 -> n
+  case _, _ -> a
+}
+
+fn both(a: Bool, b: Bool, c: Option[Bool]) : Bool = (a and b) or (c ?? false)
+
+fn run() : Int {
+  handle {
+    if true { 1 } else { 2 }
+  } with Foo {
+    op(resume) -> resume(1)
+  }
+}
+
+fn mapped(xs: [Int]) : [Int] = xs | (x => if x > 0 { x } else { 0 })
+
+test "pick" {
+  assert pick(0, 1) == 1
+}
+
+effect Foo {
+  op() : Int
+}

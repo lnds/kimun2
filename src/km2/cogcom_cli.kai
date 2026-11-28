@@ -1,0 +1,40 @@
+# The `cogcom` command: walks the code files, parses those of a language
+# with a grammar once for the cyclomatic query, which gives the functions,
+# and the cognitive one, and reports their cognitive complexity as km does.
+
+import ahu.cli
+import km2.cogcom
+import km2.cogcom_report
+import km2.cycom.{FileCycom}
+import km2.cycom_cli
+import km2.git
+import km2.syntax.{Trees}
+import km2.tree_walk.{Parsed}
+import km2.walk_cli.{Common}
+
+const QUERIES : [String] = ["cycom", "cogcom"]
+
+fn of_text(w: Common, repo: Option[git.Repo], p: Parsed) : [FileCycom] / Trees =
+  match Trees.captures_each(p.grammar, QUERIES, p.src) {
+    [functions, increments] -> {
+      let path = cycom_cli.shown(w, repo, p)
+      let tests = cycom_cli.tests_left_out(w, p)
+      let read = cogcom.analyze(path, p.spec.name, p.src, tests, functions, increments)
+      (read |> option.map(f => [f])) ?? []
+    }
+    _ -> []
+  }
+
+fn run_cogcom(
+  c: cli.Context
+) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn =
+  cycom_cli.run_complexity(c, cogcom_report.scale(), QUERIES, of_text)
+
+#[doc("The `cogcom` command, with `km cogcom`'s arguments and options.")]
+pub fn command() : cli.Command[File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn] =
+  cli.command(
+    "cogcom",
+    "Analyze cognitive complexity per file and per function (SonarSource method)",
+    run_cogcom
+  )
+    |> cycom_cli.with_complexity_options

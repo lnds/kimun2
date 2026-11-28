@@ -1,0 +1,17 @@
+# How the reports of `km cogcom` name cognitive complexity and its bands.
+
+import km2.cogcom
+import km2.cogcom.{CgSimple, CgModerate, CgComplex, CgVeryComplex, CgExtreme}
+import km2.complexity_report.{Scale}
+
+fn label(c: Int) : String = match cogcom.level_of(c) {
+  CgSimple -> "simple"
+  CgModerate -> "moderate"
+  CgComplex -> "complex"
+  CgVeryComplex -> "very complex"
+  CgExtreme -> "extreme"
+}
+
+#[doc("The scale of `km cogcom`'s reports.")]
+pub fn scale() : Scale =
+  Scale { command: "cogcom", title: "Cognitive Complexity", kind: "cognitive", label: label }

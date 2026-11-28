@@ -1,0 +1,154 @@
+import fs.file
+import km2.cogcom
+import km2.cogcom.{CgSimple, CgModerate, CgComplex, CgVeryComplex, CgExtreme}
+import km2.languages
+import km2.rust_tests
+import km2.syntax
+import km2.syntax.{Trees}
+
+const QUERIES : [String] = ["cycom", "cogcom"]
+
+fn measured(path: String, grammar: String) : [(String, Int, Int)] / File + Ffi = match (
+  file.read(path),
+  languages.by_name(path)
+) {
+  (Ok(src), Some(spec)) -> {
+    let tests = if spec.name == "Rust" { rust_tests.test_blocks(src) } else { [] }
+    let caps = syntax.with_trees(
+      QUERIES | (q => (grammar, q)),
+      () => Trees.captures_each(grammar, QUERIES, src)
+    )
+    match caps {
+      [functions, increments] -> match cogcom.analyze(
+        path,
+        spec.name,
+        src,
+        tests,
+        functions,
+        increments
+      ) {
+        Some(f) -> f.functions | (g => (g.name, g.start_line, g.complexity))
+        None -> []
+      }
+      _ -> []
+    }
+  }
+  _ -> []
+}
+
+fn same(name: String, grammar: String) : [(String, Int, Int)] / File + Ffi =
+  measured("fixtures/cogcom/same/#{name}", grammar)
+
+fn differ(name: String, grammar: String) : [(String, Int, Int)] / File + Ffi =
+  measured("fixtures/cogcom/differ/#{name}", grammar)
+
+test "levels: SonarQube's bands" {
+  assert cogcom.level_of(4) == CgSimple
+  assert cogcom.level_of(5) == CgModerate
+  assert cogcom.level_of(14) == CgComplex
+  assert cogcom.level_of(15) == CgVeryComplex
+  assert cogcom.level_of(25) == CgExtreme
+}
+
+test "rust: nesting, hybrids, loops, let-else, closures, sequences and macro arguments" {
+  assert same("branches.rs", "rust")
+    == [
+      ("<file>", 1, 2),
+      ("classify", 3, 7),
+      ("walk", 15, 13),
+      ("pick", 33, 6),
+      ("fallback", 46, 4),
+      ("chained", 53, 3),
+      ("closures", 57, 3),
+      ("outer", 65, 2),
+      ("checks", 72, 6),
+      ("flat", 79, 0),
+      ("lacking", 83, 5),
+      ("asserted", 98, 6)
+    ]
+}
+
+test "elixir: blocks passed to calls nest, a rescue at its call's nesting, keys are no keywords" {
+  assert same("branches.ex", "elixir")
+    == [
+      ("<file>", 1, 2),
+      ("status", 6, 2),
+      ("total", 14, 6),
+      ("route", 30, 3),
+      ("checkout", 38, 11),
+      ("safely", 51, 5),
+      ("guarded", 60, 2),
+      ("plain", 69, 0)
+    ]
+}
+
+test "kaikai: an else if is an else and an if, case arms and handle bodies nest, lambdas do not" {
+  assert same("branches.kai", "kaikai")
+    == [
+      ("sign", 1, 2),
+      ("grade", 3, 10),
+      ("pick", 16, 8),
+      ("both", 25, 3),
+      ("run", 27, 4),
+      ("mapped", 35, 2)
+    ]
+}
+
+# Where km2 reads the tree and km the text, and they part.
+
+test "rust: a reference pattern or type, and a macro matcher's separator, hold no boolean operator" {
+  assert differ("references.rs", "rust") == [("spaces", 1, 0), ("first", 5, 0), ("named", 9, 1)]
+}
+
+test "rust and kaikai: a guard does not nest the arm's body, nor the next arm's" {
+  assert differ("guards.rs", "rust") == [("guarded", 1, 6)]
+  assert differ("guards.kai", "kaikai") == [("guarded", 1, 6)]
+}
+
+test "rust: a match inside a call's parentheses nests its arms" {
+  assert differ("parens.rs", "rust") == [("widths", 1, 3)]
+}
+
+test "rust: a closure without parameters or with a return type nests its block" {
+  assert differ("closures.rs", "rust") == [("later", 1, 3), ("typed", 7, 3)]
+}
+
+test "rust: the braces of a loop's pattern are not its block" {
+  assert differ("patterns.rs", "rust") == [("positive", 6, 4)]
+}
+
+test "rust, kaikai and elixir: a comma inside an operand does not end a sequence; one inside a closure is its own" {
+  assert differ("sequences.rs", "rust") == [("listed", 1, 1), ("all_set", 5, 2)]
+  assert differ("sequences.kai", "kaikai") == [("near", 1, 1), ("in_range", 3, 1)]
+  assert differ("sequences.ex", "elixir") == [("near", 2, 1)]
+}
+
+test "kaikai: a body written after = nests its block as a braced body does" {
+  assert differ("bodies.kai", "kaikai") == [("pick", 1, 3), ("run", 6, 4)]
+}
+
+test "elixir: code inside a call's brackets nests, a one-line fn too" {
+  assert differ("brackets.ex", "elixir") == [("run", 2, 5), ("quick", 11, 2)]
+}
+
+test "elixir: a head adds nothing on any line, a one-line body counts" {
+  assert differ("heads.ex", "elixir") == [("reach", 2, 0), ("valid?", 6, 1)]
+}
+
+test "elixir: &&& is bitwise, no boolean operator" {
+  assert differ("operators.ex", "elixir") == [("low", 4, 1)]
+}
+
+test "elixir: code interpolated in a string counts" {
+  assert differ("interpolation.ex", "elixir") == [("greet", 2, 1)]
+}
+
+test "functions are cycom's: a macro_rules body, a head over several lines, an extern" {
+  assert measured("fixtures/cycom/differ/macros.rs", "rust") == [("<file>", 1, 1), ("check", 9, 0)]
+  assert measured("fixtures/cycom/differ/generics.rs", "rust")
+    == [("from_iter", 1, 1), ("r#async", 11, 2)]
+  assert measured("fixtures/cycom/differ/heads.kai", "kaikai") == [("quoted", 1, 3), ("pick", 9, 2)]
+  assert measured("fixtures/cycom/differ/externs.kai", "kaikai")
+    == [("concat", 7, 0), ("same", 9, 0), ("pick", 11, 3)]
+  assert measured("fixtures/cycom/differ/sigils.ex", "elixir") == [("check", 2, 0)]
+}
