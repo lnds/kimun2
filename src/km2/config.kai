@@ -21,7 +21,10 @@ pub type Config = {
   active_days: Option[Int],
   frozen_days: Option[Int],
   tc_min_degree: Option[Int],
-  tc_min_strength: Option[Real]
+  tc_min_strength: Option[Real],
+  dups_min_lines: Option[Int],
+  dups_max_duplicates: Option[Int],
+  dups_max_dup_ratio: Option[Real]
 }
 
 #[doc("The configuration of a project without `.kimun.toml`.")]
@@ -34,7 +37,10 @@ pub const DEFAULT : Config = Config {
   active_days: None,
   frozen_days: None,
   tc_min_degree: None,
-  tc_min_strength: None
+  tc_min_strength: None,
+  dups_min_lines: None,
+  dups_max_duplicates: None,
+  dups_max_dup_ratio: None
 }
 
 type Table = [Pair[String, TomlValue]]
@@ -149,7 +155,10 @@ fn of_table(root: Table) : Config =
     active_days: count(root, "age", "active_days"),
     frozen_days: count(root, "age", "frozen_days"),
     tc_min_degree: count(root, "tc", "min_degree"),
-    tc_min_strength: real_value(root, "tc", "min_strength")
+    tc_min_strength: real_value(root, "tc", "min_strength"),
+    dups_min_lines: count(root, "dups", "min_lines"),
+    dups_max_duplicates: count(root, "dups", "max_duplicates"),
+    dups_max_dup_ratio: real_value(root, "dups", "max_dup_ratio")
   }
 
 #[doc("Reads a configuration's text: `None` when it is not TOML or a value has the wrong type.")]

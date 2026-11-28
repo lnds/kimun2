@@ -1,0 +1,384 @@
+# Duplicate code across files, as km finds it: a sliding window of
+# `min_lines` trimmed code lines, every window that appears at two places
+# or more grown backward and forward while all its copies still agree,
+# and the groups that result assessed by the rule of three.
+
+import collections.hashmap
+import collections.hashset
+import array
+import collections.vec
+import km2.lines.{LineKind, Code}
+
+#[doc("A file's code lines as the detector compares them: each line's number, from 1, and its text without surrounding whitespace; the file's path as walked and as tables show it.")]
+pub type Normalized = { path: String, shown: String, numbers: [Int], texts: [String] }
+
+#[doc("The rule of three: a block written three times or more is critical, twice tolerable.")]
+pub type Severity = DupCritical | DupTolerable
+
+#[doc("Where one copy of a duplicated block lies: its file, as walked and as tables show it, and its first and last line, from 1.")]
+pub type Location = { path: String, shown: String, start_line: Int, end_line: Int }
+
+#[doc("A block of code found at several places: where each copy lies, its length in code lines, its first lines and its severity.")]
+pub type Group = {
+  locations: [Location],
+  line_count: Int,
+  sample: [String],
+  severity: Severity,
+  starts: [(Int, Int)]
+}
+
+#[doc("What a detection found: the groups, most severe first, and how many blocks were left out for appearing more than `MAX_OCCURRENCES` times.")]
+pub type Found = { groups: [Group], skipped_common: Int }
+
+#[doc("Copies beyond which a block is taken for boilerplate and left out.")]
+pub const MAX_OCCURRENCES : Int = 100
+
+fn code_of(
+  text_lines: [String],
+  kinds: [LineKind],
+  n: Int,
+  numbers: [Int],
+  texts: [String]
+) : ([Int], [String]) = match (text_lines, kinds) {
+  ([line, ...lines], [Code, ...ks]) ->
+    code_of(lines, ks, n + 1, [n, ...numbers], [string.trim(line), ...texts])
+  ([_, ...lines], [_, ...ks]) -> code_of(lines, ks, n + 1, numbers, texts)
+  _ -> (list.reverse(numbers), list.reverse(texts))
+}
+
+#[doc("A file's code lines, numbered and trimmed, from its lines and their kinds.")]
+pub fn normalized(
+  path: String,
+  shown: String,
+  text_lines: [String],
+  kinds: [LineKind]
+) : Normalized {
+  let (numbers, texts) = code_of(text_lines, kinds, 1, [], [])
+  Normalized { path: path, shown: shown, numbers: numbers, texts: texts }
+}
+
+#[doc("Lines duplicated beyond the first copy of a group.")]
+pub fn duplicated_lines(g: Group) : Int = g.line_count * (list.length(g.locations) - 1)
+
+# The detector reads lines by position: each file's lines as the ids of
+# their texts, and the windows of a file by where they start.
+type Index = {
+  ids: Vec[Vec[Int]],
+  numbers: Vec[Vec[Int]],
+  texts: Vec[Vec[String]],
+  files: Vec[Normalized]
+}
+
+type Loc = (Int, Int)
+
+fn interned(files: [Normalized]) : Vec[Vec[Int]] {
+  let ids = hashmap.empty()
+  files
+    | (f => (f.texts
+      | (t => match hashmap.get(ids, t) {
+        Some(id) -> id
+        None -> {
+          let id = hashmap.size(ids)
+          hashmap.put(ids, t, id)
+          id
+        }
+      })
+      |> vec.from_list))
+    |> vec.from_list
+}
+
+fn index_of(files: [Normalized]) : Index =
+  Index {
+    ids: interned(files),
+    numbers: vec.from_list(files | (f => vec.from_list(f.numbers))),
+    texts: vec.from_list(files | (f => vec.from_list(f.texts))),
+    files: vec.from_list(files)
+  }
+
+fn line_id(ix: Index, loc: Loc) : Int = vec.get(vec.get(ix.ids, loc.fst), loc.snd)
+
+fn line_count_of(ix: Index, f: Int) : Int = vec.length(vec.get(ix.ids, f))
+
+# A bijection that carries every bit of a key into its low bits: the
+# stdlib hashes an `Int` as itself and picks a bucket by its low bits.
+fn spread(x: Int) : Int {
+  let m = x * (-7046029254386353131)
+  bit_xor(m, bit_ushr(m, 32))
+}
+
+fn window_hash(row: Vec[Int], i: Int, end: Int, h: Int) : Int =
+  if i >= end { h } else { window_hash(row, i + 1, end, h * 1000003 + vec.get(row, i)) }
+
+fn same_window(row_a: Vec[Int], a: Int, row_b: Vec[Int], b: Int, n: Int) : Bool =
+  if n == 0 {
+    true
+  } else if vec.get(row_a, a) != vec.get(row_b, b) {
+    false
+  } else {
+    same_window(row_a, a + 1, row_b, b + 1, n - 1)
+  }
+
+# The integers from `from` up to, not including, `to`.
+fn upto(from: Int, to: Int, acc: [Int]) : [Int] =
+  if to <= from { acc } else { upto(from, to - 1, [to - 1, ...acc]) }
+
+fn tally(counts: Array[Int], row: Vec[Int], i: Int) : Unit / Mutable =
+  if i < vec.length(row) {
+    let id = vec.get(row, i)
+    counts[id] := counts[id] + 1
+    tally(counts, row, i + 1)
+  } else {
+    ()
+  }
+
+# Whether each line text appears more than once in all the files.
+fn repeated(ids: Vec[Vec[Int]]) : Vec[Bool] {
+  let n =
+    ids |> vec.foldl(0, (m, row) => vec.foldl(row, m, (k, id) => if id >= k { id + 1 } else { k }))
+  let counts = Mutable.array_make(n, 0)
+  ids |> vec.each(row => tally(counts, row, 0))
+  vec.from_list(array.to_list(counts) | (c => c >= 2))
+}
+
+# A window holding a line found nowhere else appears once, so only the
+# windows of `size` lines in a run of repeated lines are kept; `run` is
+# how many such lines end at `i`.
+fn put_windows(
+  by_hash: hashmap.HashMap[Int, [Loc]],
+  again: Vec[Bool],
+  f: Int,
+  row: Vec[Int],
+  i: Int,
+  run: Int,
+  size: Int
+) : Unit / Mutable =
+  if i < vec.length(row) {
+    let here = if vec.get(again, vec.get(row, i)) { run + 1 } else { 0 }
+    if here >= size {
+      let o = i - size + 1
+      let h = spread(window_hash(row, o, i + 1, 17))
+      hashmap.put(by_hash, h, [(f, o), ...hashmap.get(by_hash, h) ?? []])
+    } else {
+      ()
+    }
+    put_windows(by_hash, again, f, row, i + 1, here, size)
+  } else {
+    ()
+  }
+
+# Every window of every file that may appear twice, by the hash of its
+# lines.
+fn windows(ix: Index, size: Int) : [[Loc]] {
+  let by_hash = hashmap.empty()
+  let again = repeated(ix.ids)
+  upto(0, vec.length(ix.ids), [])
+    |! (f => put_windows(by_hash, again, f, vec.get(ix.ids, f), 0, 0, size))
+  hashmap.values(by_hash)
+}
+
+# The windows of one hash split by their text, so a collision never joins
+# two different blocks.
+fn by_text(ix: Index, locs: [Loc], size: Int, acc: [[Loc]]) : [[Loc]] = match locs {
+  [] -> acc
+  [first, ..._] -> {
+    let row = vec.get(ix.ids, first.fst)
+    let same = l => same_window(row, first.snd, vec.get(ix.ids, l.fst), l.snd, size)
+    if list.all(locs, same) {
+      [locs, ...acc]
+    } else {
+      by_text(ix, locs |? (l => not same(l)), size, [locs |? same, ...acc])
+    }
+  }
+}
+
+#[doc("Locations in order without those that start inside an earlier kept one of `size` lines in the same file.")]
+pub fn without_overlaps(locs: [(Int, Int)], size: Int) : [(Int, Int)] =
+  locs
+    |> list.foldl(
+      [],
+      (kept, l) => match kept {
+        [(f, s), ..._] if f == l.fst and l.snd < s + size -> kept
+        _ -> [l, ...kept]
+      }
+    )
+    |> list.reverse
+
+fn has_two(locs: [Loc]) : Bool = match locs {
+  [_, _, ..._] -> true
+  _ -> false
+}
+
+# Where a set of locations starts, as one integer in location order.
+fn first_key(locs: [Loc]) : Int = match locs {
+  [(f, o), ..._] -> bit_shl(f, 32) + o
+  [] -> -1
+}
+
+# The windows found at two places or more, each copy kept once and none
+# overlapping another, in the order of their locations. A window belongs
+# to one class only, so classes are in that order by their first window;
+# a class lists its windows last first, as they were found.
+fn candidates(ix: Index, size: Int) : ([[Loc]], Int) {
+  let classes = windows(ix, size)
+    || (locs => if has_two(locs) { by_text(ix, locs, size, []) } else { [] })
+    | (c => (list.length(c), c))
+  let common = list.length(classes |? (p => p.fst > MAX_OCCURRENCES))
+  let valid = classes
+    |? (p => p.fst >= 2 and p.fst <= MAX_OCCURRENCES)
+    | (p => without_overlaps(list.reverse(p.snd), size))
+    |? has_two
+    | (c => (first_key(c), c))
+    |> list.sort_by((a, b) => a.fst - b.fst)
+    | .snd
+  (valid, common)
+}
+
+const FNV_OFFSET : Int = -3750763034362895579
+
+const FNV_PRIME : Int = 1099511628211
+
+#[doc("km's FNV-1a key of a set of locations: the extension marks each set it reaches so that it is not grouped again.")]
+pub fn location_key(locs: [(Int, Int)]) : Int =
+  locs
+    |> list.foldl(FNV_OFFSET, (h, l) => {
+      let a = bit_xor(h, l.fst) * FNV_PRIME
+      bit_xor(a, l.snd) * FNV_PRIME
+    })
+
+fn agree(ix: Index, locs: [Loc]) : Bool = match locs {
+  [] -> false
+  [first, ...rest] -> {
+    let id = line_id(ix, first)
+    list.all(rest, l => line_id(ix, l) == id)
+  }
+}
+
+fn shifted(locs: [Loc], by: Int) : [Loc] = locs | (l => (l.fst, l.snd + by))
+
+# Steps back while every copy has a line before it and those lines agree.
+fn backward(
+  ix: Index,
+  locs: [Loc],
+  seen: hashset.HashSet[Int],
+  steps: Int
+) : ([Loc], Int) / Mutable =
+  if list.all(locs, l => l.snd > 0) and agree(ix, shifted(locs, -1)) {
+    let prev = shifted(locs, -1)
+    hashset.add(seen, spread(location_key(prev)))
+    backward(ix, prev, seen, steps + 1)
+  } else {
+    (locs, steps)
+  }
+
+fn has_line(ix: Index, l: Loc) : Bool = l.snd < line_count_of(ix, l.fst)
+
+# Steps forward while every copy has a line after its window and those
+# lines agree.
+fn forward(
+  ix: Index,
+  locs: [Loc],
+  size: Int,
+  seen: hashset.HashSet[Int],
+  steps: Int
+) : Int / Mutable {
+  let next_lines = shifted(locs, size)
+  if list.all(next_lines, l => has_line(ix, l)) and agree(ix, next_lines) {
+    let next = shifted(locs, 1)
+    hashset.add(seen, spread(location_key(next)))
+    forward(ix, next, size, seen, steps + 1)
+  } else {
+    steps
+  }
+}
+
+fn location(ix: Index, size: Int, l: Loc) : Location {
+  let numbers = vec.get(ix.numbers, l.fst)
+  let last = vec.length(numbers) - 1
+  let end = if l.snd + size - 1 < last { l.snd + size - 1 } else { last }
+  let file = vec.get(ix.files, l.fst)
+  Location {
+    path: file.path,
+    shown: file.shown,
+    start_line: vec.get(numbers, l.snd),
+    end_line: vec.get(numbers, end)
+  }
+}
+
+fn sample(ix: Index, size: Int, l: Loc) : [String] {
+  let texts = vec.get(ix.texts, l.fst)
+  let n = if size < 5 { size } else { 5 }
+  upto(l.snd, l.snd + n, []) |? (i => i < vec.length(texts)) | (i => vec.get(texts, i))
+}
+
+fn group(ix: Index, starts: [Loc], size: Int) : Group =
+  Group {
+    locations: starts | (l => location(ix, size, l)),
+    line_count: size,
+    sample: match starts {
+      [first, ..._] -> sample(ix, size, first)
+      [] -> []
+    },
+    severity: if list.length(starts) >= 3 { DupCritical } else { DupTolerable },
+    starts: starts
+  }
+
+fn grown(ix: Index, locs: [Loc], size: Int, seen: hashset.HashSet[Int]) : [Group] / Mutable =
+  if hashset.contains(seen, spread(location_key(locs))) {
+    []
+  } else {
+    hashset.add(seen, spread(location_key(locs)))
+    let (starts, back) = backward(ix, locs, seen, 0)
+    let block = size + back + forward(ix, locs, size, seen, 0)
+    match without_overlaps(starts, block) {
+      [a, b, ...rest] -> [group(ix, [a, b, ...rest], block)]
+      _ -> []
+    }
+  }
+
+fn rank(s: Severity) : Int = match s {
+  DupCritical -> 0
+  DupTolerable -> 1
+}
+
+#[doc("The duplicate blocks of `files` at least `min_lines` code lines long: critical groups first, then by duplicated lines, most first.")]
+pub fn detect(files: [Normalized], min_lines: Int) : Found {
+  let ix = index_of(files)
+  let (valid, common) = candidates(ix, min_lines)
+  let seen = hashset.empty()
+  let groups = valid
+    || (locs => grown(ix, locs, min_lines, seen))
+    |> list.sort_by((a, b) => {
+      let by_rank = rank(a.severity) - rank(b.severity)
+      if by_rank != 0 { by_rank } else { duplicated_lines(b) - duplicated_lines(a) }
+    })
+  Found { groups: groups, skipped_common: common }
+}
+
+#[doc("The code lines a project duplicates: those of every copy of a group but the first, each counted once however many groups hold it.")]
+pub fn duplicated_line_count(groups: [Group]) : Int =
+  groups
+    || (g => (list.drop(g.starts, 1) | (s => (s.fst, s.snd, s.snd + g.line_count))))
+    |> list.sort_by((a, b) => if a.fst != b.fst { a.fst - b.fst } else { a.snd - b.snd })
+    |> covered(-1, 0, 0)
+
+# The lines a sorted list of (file, from, to) ranges covers: `file` and
+# `end` are those of the run of ranges being merged.
+fn covered(ranges: [(Int, Int, Int)], file: Int, end: Int, acc: Int) : Int = match ranges {
+  [] -> acc
+  [(f, from, to), ...rest] ->
+    if f != file {
+      covered(rest, f, to, acc + to - from)
+    } else if to <= end {
+      covered(rest, file, end, acc)
+    } else {
+      let start = if from > end { from } else { end }
+      covered(rest, file, to, acc + to - start)
+    }
+}
+
+#[doc("How many files hold a copy of some group.")]
+pub fn files_with_duplicates(groups: [Group]) : Int {
+  let files = hashset.empty()
+  groups |! (g => (g.starts |! (s => hashset.add(files, s.fst))))
+  hashset.size(files)
+}
