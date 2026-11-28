@@ -5,6 +5,7 @@ import km2.authors
 import km2.churn
 import km2.cogcom_cli
 import km2.cycom_cli
+import km2.dups_cli
 import km2.hal_cli
 import km2.indent
 import km2.loc_cli
@@ -23,6 +24,7 @@ pub fn application() : cli.App[File + Env + Process + Stdout + Stderr + Clock + 
   cli.app("km2", "Code metrics over syntax trees, compatible with km")
     |> cli.versioned(VERSION)
     |> cli.add_command(loc_cli.command())
+    |> cli.add_command(dups_cli.command())
     |> cli.add_command(indent.command())
     |> cli.add_command(cycom_cli.command())
     |> cli.add_command(cogcom_cli.command())

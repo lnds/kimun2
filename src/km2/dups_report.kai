@@ -1,0 +1,211 @@
+# The reports of `dups`: the summary with the rule-of-three breakdown,
+# the detailed listing of each group, JSON, and the one-line formats.
+
+import math.real
+import encoding.json
+import encoding.json_bind.{JsonValue, JArr, JObj, JStr, JNum, JReal}
+import km2.dups
+import km2.dups.{Group, Location, DupCritical, DupTolerable}
+import km2.history_report
+
+#[doc("What a run of `dups` measured over all its files and groups.")]
+pub type Metrics = {
+  total_code_lines: Int,
+  duplicated_lines: Int,
+  duplicate_groups: Int,
+  files_with_duplicates: Int,
+  largest_block: Int
+}
+
+#[doc("The metrics of a run that found no file.")]
+pub const NONE : Metrics = Metrics {
+  total_code_lines: 0,
+  duplicated_lines: 0,
+  duplicate_groups: 0,
+  files_with_duplicates: 0,
+  largest_block: 0
+}
+
+#[doc("The metrics of the groups found over files of `total_code_lines` code lines.")]
+pub fn metrics(total_code_lines: Int, groups: [Group]) : Metrics =
+  Metrics {
+    total_code_lines: total_code_lines,
+    duplicated_lines: dups.duplicated_line_count(groups),
+    duplicate_groups: list.length(groups),
+    files_with_duplicates: dups.files_with_duplicates(groups),
+    largest_block: groups
+      |> list.foldl(0, (m, g) => if g.line_count > m { g.line_count } else { m })
+  }
+
+#[doc("The share of code lines duplicated, as a percentage; zero without code lines.")]
+pub fn percentage(m: Metrics) : Real =
+  if m.total_code_lines == 0 {
+    0.0
+  } else {
+    int_to_real(m.duplicated_lines) / int_to_real(m.total_code_lines) * 100.0
+  }
+
+#[doc("The assessment of a duplication percentage: under 3 Excellent, 5 Good, 10 Moderate, 20 High, else Very High.")]
+pub fn assessment(pct: Real) : String =
+  if pct < 3.0 {
+    "Excellent"
+  } else if pct < 5.0 {
+    "Good"
+  } else if pct < 10.0 {
+    "Moderate"
+  } else if pct < 20.0 {
+    "High"
+  } else {
+    "Very High"
+  }
+
+#[doc("Groups a report lists unless `--show-all` is given.")]
+pub const DEFAULT_GROUP_LIMIT : Int = 20
+
+#[doc("How many of `total` groups a report lists.")]
+pub fn display_limit(total: Int, show_all: Bool) : Int =
+  if show_all or total < DEFAULT_GROUP_LIMIT { total } else { DEFAULT_GROUP_LIMIT }
+
+fn r(s: String, width: Int) : String = history_report.right(s, width)
+
+fn is_critical(g: Group) : Bool = match g.severity {
+  DupCritical -> true
+  DupTolerable -> false
+}
+
+fn breakdown_row(label: String, groups: [Group]) : [String] =
+  if groups == [] {
+    []
+  } else {
+    let lines = groups |> list.foldl(0, (a, g) => a + dups.duplicated_lines(g))
+    ["   #{label}#{r("#{list.length(groups)}", 5)} groups, #{r("#{lines}", 5)} lines"]
+  }
+
+fn breakdown(groups: [Group]) : [String] =
+  if groups == [] {
+    []
+  } else {
+    [
+      "",
+      " Rule of Three Analysis:",
+      ...breakdown_row("Critical duplicates (3+): ", groups |? is_critical),
+      ...breakdown_row("Tolerable duplicates (2x):", groups |? (g => not is_critical(g)))
+    ]
+  }
+
+fn summary_lines(m: Metrics, groups: [Group]) : [String] {
+  let rule = history_report.rule(68)
+  let pct = percentage(m)
+  let largest =
+    if m.largest_block > 0 {
+      [" Largest duplicate:    #{r("#{m.largest_block}", 37)} lines"]
+    } else {
+      []
+    }
+  [
+    rule,
+    " Duplication Analysis",
+    "",
+    " Total code lines:     #{r("#{m.total_code_lines}", 42)}",
+    " Duplicated lines:     #{r("#{m.duplicated_lines}", 42)}",
+    " Duplication:          #{r(real.to_fixed(pct, 1), 41)}%",
+    "",
+    " Duplicate groups:     #{r("#{m.duplicate_groups}", 42)}",
+    " Files with duplicates:#{r("#{m.files_with_duplicates}", 42)}",
+    ...largest,
+    ...breakdown(groups),
+    "",
+    " Assessment:           #{r(assessment(pct), 42)}",
+    rule
+  ]
+}
+
+#[doc("The summary of `km dups`, its breakdown over `groups`.")]
+pub fn summary(m: Metrics, groups: [Group]) : String = string.join(summary_lines(m, groups), "\n")
+
+fn label(g: Group) : String = if is_critical(g) { "CRITICAL" } else { "TOLERABLE" }
+
+fn sample_lines(g: Group) : [String] =
+  if g.sample == [] {
+    []
+  } else {
+    let more = if g.line_count > list.length(g.sample) { ["   ..."] } else { [] }
+    ["", " Sample:", ...g.sample | (l => "   #{l}"), ...more]
+  }
+
+fn group_lines(i: Int, g: Group) : [String] =
+  [
+    "",
+    history_report.rule(68),
+    " [#{i + 1}] #{label(g)}: #{g.line_count} lines, #{list.length(g.locations)} occurrences (#{dups.duplicated_lines(g)} duplicated lines)",
+    "",
+    ...g.locations | (l => "   #{l.shown}:#{l.start_line}-#{l.end_line}"),
+    ...sample_lines(g)
+  ]
+
+fn truncation(shown: Int, total: Int) : [String] =
+  if shown < total {
+    [
+      "", " Showing top #{shown} of #{total} duplicate groups.",
+      " Use --show-all to see all groups."
+    ]
+  } else {
+    []
+  }
+
+#[doc("`--report`: the summary over the groups shown, then each of them with its locations and a sample.")]
+pub fn detailed(m: Metrics, shown: [Group], total: Int) : String {
+  let head = summary_lines(m, shown)
+  let body =
+    if shown == [] {
+      []
+    } else {
+      [
+        "",
+        " Duplicate Groups (sorted by severity, then duplicated lines)",
+        ...list.enumerate(shown) || (p => group_lines(p.fst, p.snd)),
+        history_report.rule(68),
+        ...truncation(list.length(shown), total)
+      ]
+    }
+  string.join([...head, ...body], "\n")
+}
+
+fn severity_name(g: Group) : String = if is_critical(g) { "Critical" } else { "Tolerable" }
+
+fn location_json(l: Location) : JsonValue =
+  JObj([
+    ("file_path", JStr(l.path)),
+    ("start_line", JNum(l.start_line)),
+    ("end_line", JNum(l.end_line))
+  ])
+
+fn group_json(g: Group) : JsonValue =
+  JObj([
+    ("locations", JArr(g.locations | location_json)),
+    ("line_count", JNum(g.line_count)),
+    ("sample", JArr(g.sample | JStr)),
+    ("severity", JStr(severity_name(g)))
+  ])
+
+#[doc("The JSON of `km dups`: the metrics with the percentage and the assessment, and the groups shown.")]
+pub fn to_json(m: Metrics, shown: [Group]) : String {
+  let pct = percentage(m)
+  let metrics = JObj([
+    ("total_code_lines", JNum(m.total_code_lines)),
+    ("duplicated_lines", JNum(m.duplicated_lines)),
+    ("duplication_percentage", JReal(pct)),
+    ("duplicate_groups", JNum(m.duplicate_groups)),
+    ("files_with_duplicates", JNum(m.files_with_duplicates)),
+    ("largest_block", JNum(m.largest_block)),
+    ("assessment", JStr(assessment(pct)))
+  ])
+  json.json_encode_pretty(JObj([("metrics", metrics), ("groups", JArr(shown | group_json))]), 2)
+}
+
+#[doc("The one-line summary of `--format short`.")]
+pub fn short(m: Metrics) : String =
+  "dups dup:#{real.to_fixed(percentage(m), 1)}% lines:#{m.duplicated_lines} groups:#{m.duplicate_groups}"
+
+#[doc("The duplication percentage alone, for `--format terse`.")]
+pub fn terse(m: Metrics) : String = real.to_fixed(percentage(m), 1)

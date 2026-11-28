@@ -1,0 +1,61 @@
+# The tree of a git ref, written to a temporary directory where the walk
+# of a command can read it as it reads the working tree.
+
+import fs.dir
+import path
+import km2.git
+
+#[doc("A ref's tree on disk: the temporary directory that holds it, and the directory in it that corresponds to the path analyzed.")]
+pub type RefTree = { dir: String, root: String }
+
+fn not_found(git_ref: String) : String =
+  "cannot resolve ref '#{git_ref}': revspec '#{git_ref}' not found; class=Reference (4); code=NotFound (-3)"
+
+fn commit_of(repo: git.Repo, git_ref: String) : Result[String, String] / Process =
+  match git.run(["-C", repo.work_tree, "rev-parse", "--verify", "--quiet", "#{git_ref}^{commit}"]) {
+    Some(out) -> Ok(string.trim(out))
+    None -> Err(not_found(git_ref))
+  }
+
+fn temporary() : Result[String, String] / File + Env + Process =
+  match git.run_program("mktemp", ["-d", path.join(dir.temp_dir(), "km2-ref.XXXXXX")]) {
+    Some(out) -> Ok(string.trim(out))
+    None -> Err("cannot create a temporary directory")
+  }
+
+fn untarred(tar: String, tree: String) : Result[Unit, String] / File + Process =
+  match dir.create_dir(tree) {
+    Err(e) -> Err(e)
+    Ok(_) -> match git.run_program("tar", ["-xf", tar, "-C", tree]) {
+      Some(_) -> Ok(())
+      None -> Err("cannot extract #{tar}")
+    }
+  }
+
+fn extracted(repo: git.Repo, commit: String, d: String) : Result[Unit, String] / File + Process {
+  let tar = path.join(d, "ref.tar")
+  match git.run(["-C", repo.work_tree, "archive", "--format=tar", "-o", tar, commit]) {
+    None -> Err("cannot write the tree of #{commit}")
+    Some(_) -> untarred(tar, path.join(d, "tree"))
+  }
+}
+
+#[doc("Writes the tree of `git_ref` to a new temporary directory; `Err` is km's message for a ref that does not resolve to a commit. The caller removes it with `remove`.")]
+pub fn write(repo: git.Repo, git_ref: String) : Result[RefTree, String] / File + Env + Process {
+  let commit = commit_of(repo, git_ref)!
+  let d = temporary()!
+  let tree = path.join(d, "tree")
+  match extracted(repo, commit, d) {
+    Ok(_) -> Ok(RefTree {
+      dir: d,
+      root: if repo.prefix == "" { tree } else { path.join(tree, repo.prefix) }
+    })
+    Err(e) -> {
+      remove(RefTree { dir: d, root: tree })
+      Err(e)
+    }
+  }
+}
+
+#[doc("Removes a ref's tree and its temporary directory.")]
+pub fn remove(t: RefTree) : Unit / Process = git.run_program("rm", ["-rf", t.dir]) |> ignore

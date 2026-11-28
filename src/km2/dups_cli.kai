@@ -1,0 +1,224 @@
+# The `dups` command: reads the code lines of every code file, finds the
+# blocks repeated across them, reports them as km does and then applies
+# the quality gates, so a CI log always holds the whole report.
+
+import ahu.cli
+import math.real
+import km2.at_ref
+import km2.churn
+import km2.config.{Config}
+import km2.dups
+import km2.dups.{Normalized, Found}
+import km2.dups_report
+import km2.dups_report.{Metrics}
+import km2.generated
+import km2.git
+import km2.history_report
+import km2.indent
+import km2.languages
+import km2.sources.{Source}
+import km2.walk_cli
+import km2.walk_cli.{Common}
+
+#[doc("The block size `dups` looks for unless `--min-lines` or `.kimun.toml` says otherwise.")]
+pub const DEFAULT_MIN_LINES : Int = 6
+
+# What the command line and `.kimun.toml` set, the flag first.
+type Settings = {
+  min_lines: Int,
+  max_duplicates: Option[Int],
+  max_dup_ratio: Option[Real],
+  fail_on_increase: Option[String]
+}
+
+fn ratio_option(c: cli.Context) : Result[Option[Real], String] =
+  match cli.text(c, "max-dup-ratio") {
+    None -> Ok(None)
+    Some(t) -> match string.string_to_real(t) {
+      Some(r) -> Ok(Some(r))
+      None -> Err("invalid value '#{t}' for '--max-dup-ratio <PERCENT>': invalid float literal")
+    }
+  }
+
+fn settings(c: cli.Context, cfg: Config) : Result[Settings, String] {
+  let ratio = ratio_option(c)!
+  Ok(Settings {
+    min_lines: cli.integer(c, "min-lines") ?? cfg.dups_min_lines ?? DEFAULT_MIN_LINES,
+    max_duplicates: match cli.integer(c, "max-duplicates") {
+      Some(n) -> Some(n)
+      None -> cfg.dups_max_duplicates
+    },
+    max_dup_ratio: match ratio {
+      Some(r) -> Some(r)
+      None -> cfg.dups_max_dup_ratio
+    },
+    fail_on_increase: cli.text(c, "fail-on-increase")
+  })
+}
+
+fn normalized(w: Common, repo: Option[git.Repo], s: Source) : [Normalized] / File + Stderr =
+  match generated.code_text(s.path) {
+    None -> []
+    Some(src) -> {
+      let (text_lines, kinds) =
+        indent.classified(languages.refine(s.path, s.spec, src), src, w.exclude_tests)
+      [dups.normalized(s.path, indent.shown(repo, w.root, s.path), text_lines, kinds)]
+    }
+  }
+
+fn read_files(w: Common, cfg: Config) : [Normalized] / File + Env + Process + Stderr {
+  let repo = ok(git.discover(w.root))
+  churn.measured_files(w, cfg.separate) || (s => normalized(w, repo, s))
+}
+
+fn code_lines(files: [Normalized]) : Int =
+  files |> list.foldl(0, (n, f) => n + list.length(f.numbers))
+
+fn note(found: Found) : Unit / Stderr =
+  if found.skipped_common > 0 {
+    Stderr.eprint(
+      "note: skipped #{found.skipped_common} patterns with >#{dups.MAX_OCCURRENCES} occurrences (likely boilerplate)"
+    )
+  } else {
+    ()
+  }
+
+# The duplication of a tree, as `--fail-on-increase` reads the ref's.
+fn measured(w: Common, cfg: Config, min_lines: Int) : Metrics / File + Env + Process + Stderr {
+  let files = read_files(w, cfg)
+  let found = dups.detect(files, min_lines)
+  note(found)
+  dups_report.metrics(code_lines(files), found.groups)
+}
+
+fn hundredths(pct: Real) : Real = real.round(pct * 100.0)
+
+fn no_increase(w: Common, cfg: Config, s: Settings, git_ref: String, now: Metrics) : Result[
+  Unit,
+  String
+] / File + Env + Process + Stderr {
+  let repo = git.discover(w.root)!
+  let tree = at_ref.write(repo, git_ref)!
+  let before = dups_report.percentage(measured(Common { ...w, root: tree.root }, cfg, s.min_lines))
+  at_ref.remove(tree)
+  let after = dups_report.percentage(now)
+  if hundredths(after) > hundredths(before) {
+    Err(
+      "quality gate failed: duplication increased from #{real.to_fixed(before, 2)}% to #{real.to_fixed(after, 2)}% vs #{git_ref}"
+    )
+  } else {
+    Ok(())
+  }
+}
+
+fn gates(
+  w: Common,
+  cfg: Config,
+  s: Settings,
+  m: Metrics
+) : Result[Unit, String] / File + Env + Process + Stderr {
+  let pct = dups_report.percentage(m)
+  match (s.max_duplicates, s.max_dup_ratio, s.fail_on_increase) {
+    (Some(max), _, _) if m.duplicate_groups > max ->
+      Err("quality gate failed: #{m.duplicate_groups} duplicate groups found (limit: #{max})")
+    (_, Some(max), _) if pct > max ->
+      Err(
+        "quality gate failed: #{real.to_fixed(pct, 1)}% duplication ratio exceeds limit of #{real.to_fixed(max, 1)}%"
+      )
+    (_, _, Some(git_ref)) -> no_increase(w, cfg, s, git_ref, m)
+    _ -> Ok(())
+  }
+}
+
+fn render(
+  c: cli.Context,
+  format: String,
+  m: Metrics,
+  found: Found
+) : Result[Unit, String] / Stdout {
+  let total = list.length(found.groups)
+  let shown = list.take(found.groups, dups_report.display_limit(total, cli.boolean(c, "show-all")))
+  match format {
+    "json" -> Ok(Stdout.print(dups_report.to_json(m, shown)))
+    "short" -> Ok(Stdout.print(dups_report.short(m)))
+    "terse" -> Ok(Stdout.print(dups_report.terse(m)))
+    "table" ->
+      Ok(
+        Stdout.print(
+          if cli.boolean(c, "report") {
+            dups_report.detailed(m, shown, total)
+          } else {
+            dups_report.summary(m, found.groups)
+          }
+        )
+      )
+    _ -> Err(history_report.CI_FORMAT_ONLY)
+  }
+}
+
+fn analyzed(
+  c: cli.Context,
+  cfg: Config,
+  w: Common
+) : Result[Unit, String] / File + Env + Process + Stdout + Stderr {
+  let s = settings(c, cfg)!
+  let files = read_files(w, cfg)
+  if files == [] {
+    if w.format == "json" {
+      Ok(Stdout.print(dups_report.to_json(dups_report.NONE, [])))
+    } else {
+      Ok(Stdout.print("No recognized source files found."))
+    }
+  } else {
+    let found = dups.detect(files, s.min_lines)
+    if w.format != "json" { note(found) } else { () }
+    let m = dups_report.metrics(code_lines(files), found.groups)
+    render(c, w.format, m, found)!
+    gates(w, cfg, s, m)
+  }
+}
+
+fn run_dups(
+  c: cli.Context
+) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock =
+  walk_cli.walking(c, (cfg, w) => analyzed(c, cfg, w))
+
+#[doc("The `dups` command, with `km dups`'s arguments and options.")]
+pub fn command() : cli.Command[File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn] =
+  cli.command("dups", "Detect duplicate code across files", run_dups)
+    |> walk_cli.with_common
+    |> cli.with_option(
+      cli.boolean_option("report", "Show detailed report with duplicate locations")
+        |> cli.short("r")
+    )
+    |> cli.with_option(
+      cli.boolean_option("show-all", "Show all duplicate groups (default: top 20)")
+    )
+    |> cli.with_option(
+      cli.integer_option(
+        "min-lines",
+        "Minimum lines for a duplicate block (default: 6, overridable via .kimun.toml)"
+      )
+        |> cli.value_name("MIN_LINES")
+    )
+    |> cli.with_option(
+      cli.integer_option(
+        "max-duplicates",
+        "Exit with code 1 if duplicate groups exceed this limit. Overridable via .kimun.toml [dups] max_duplicates"
+      )
+        |> cli.value_name("N")
+    )
+    |> cli.with_option(
+      cli.text_option(
+        "max-dup-ratio",
+        "Exit with code 1 if the duplicated-lines ratio exceeds this percentage. Overridable via .kimun.toml [dups] max_dup_ratio"
+      )
+        |> cli.value_name("PERCENT")
+    )
+    |> cli.with_option(
+      cli.text_option(
+        "fail-on-increase",
+        "Exit with code 1 if the current duplication ratio is higher than at the given git ref"
+      )
+        |> cli.value_name("REF")
+    )

@@ -42,6 +42,7 @@ differences, and where each is handled:
 | No command given | help on stderr, exit 2 | help on stdout, exit 0 | as km, in `src/km2/cli.kai` |
 | Short version flag | `-V` | `-v` | open: needs ahu.cli to name the short flag |
 | Error message prefix | `error:` | `Error:` | `error:`, in `src/km2/cli.kai`, for usage errors and failing commands |
+| Real-valued option (`dups --max-dup-ratio`) | parsed by clap: a bad value is a usage error, exit 2 | no real option | read as text and parsed by the command: a bad value exits 1; open: needs a real option in ahu.cli |
 
 A gap ahu.cli cannot express is raised upstream on ahu, not parsed
 around here.

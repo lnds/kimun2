@@ -4,11 +4,11 @@ Métricas de código sobre árboles de sintaxis: el sucesor de [km (Kimün)](htt
 
 km2 apunta a reemplazar a `km` sin cambios para quien lo usa: los mismos comandos, flags, formatos de salida, esquema JSON y `.kimun.toml`, con mejores mediciones donde un árbol de sintaxis ve lo que una lectura léxica no alcanza. Hasta llegar a la paridad, `km` sigue siendo la herramienta a usar.
 
-Estado: `loc`, `indent`, `churn`, `age`, `authors` y `tc` están portados, con todas las opciones y formatos de sus pares en `km`. `cycom`, `cogcom`, `hal`, `mi` y `miv` están portados para Rust, Elixir y Kaikai, los lenguajes que km2 analiza; `km cycom`, `km cogcom`, `km hal`, `km mi` y `km miv` miden además una treintena de lenguajes que km2 deja fuera hasta incorporar sus gramáticas. Los demás comandos todavía no están implementados.
+Estado: `loc`, `indent`, `dups`, `churn`, `age`, `authors` y `tc` están portados, con todas las opciones y formatos de sus pares en `km`. `cycom`, `cogcom`, `hal`, `mi` y `miv` están portados para Rust, Elixir y Kaikai, los lenguajes que km2 analiza; `km cycom`, `km cogcom`, `km hal`, `km mi` y `km miv` miden además una treintena de lenguajes que km2 deja fuera hasta incorporar sus gramáticas. Los demás comandos todavía no están implementados.
 
 ## Compilación
 
-Requiere kaikai 0.201.3 (`.kaikai-version`), `km` y `jq` para el control de calidad, y `git` para `loc --by-author`, `churn`, `age` y `authors`.
+Requiere kaikai 0.201.3 (`.kaikai-version`), `km` y `jq` para el control de calidad, y `git` para `loc --by-author`, `dups --fail-on-increase`, `churn`, `age` y `authors`.
 
 ```sh
 make build   # ./km2

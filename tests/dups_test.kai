@@ -1,0 +1,114 @@
+import km2.cli
+import km2.dups
+import km2.dups.{Normalized, DupCritical, DupTolerable}
+import km2.dups_report
+
+fn file(path: String, texts: [String]) : Normalized =
+  Normalized {
+    path: path,
+    shown: path,
+    numbers: list.enumerate(texts) | (p => p.fst + 1),
+    texts: texts
+  }
+
+const BLOCK : [String] =
+  ["fn process() {", "let x = read();", "let y = f(x);", "write(y);", "log(1);", "done();", "}"]
+
+test "a block in two files is one tolerable group of its whole length" {
+  let found = dups.detect([file("a.rs", BLOCK), file("b.rs", ["x", ...BLOCK])], 6)
+  match found.groups {
+    [g] -> {
+      assert g.line_count == 7
+      assert g.severity == DupTolerable
+      assert (g.locations | (l => (l.path, l.start_line, l.end_line)))
+        == [("a.rs", 1, 7), ("b.rs", 2, 8)]
+      assert list.length(g.sample) == 5
+    }
+    _ -> {
+      assert false
+    }
+  }
+}
+
+test "three copies are critical and sort before two" {
+  let other = ["a", "b", "c", "d", "e", "f"]
+  let found = dups.detect(
+    [file("a", [...other, "-", ...BLOCK]), file("b", BLOCK), file("c", [...BLOCK, "+", ...other])],
+    6
+  )
+  assert (found.groups | (g => (g.severity == DupCritical, list.length(g.locations))))
+    == [(true, 3), (false, 2)]
+}
+
+test "a file shorter than the window and different code find nothing" {
+  assert dups.detect([file("a", ["a", "b"]), file("b", BLOCK)], 6).groups == []
+  assert dups.detect([file("a", BLOCK), file("b", BLOCK | (t => t ++ ";"))], 6).groups == []
+}
+
+test "a run of one repeated line is no duplicate of itself" {
+  assert (dups.detect([file("a", list.repeat("x();", 12))], 6).groups
+    | (g => list.length(g.locations)))
+    == [2]
+  assert dups.detect([file("a", list.repeat("x();", 11))], 6).groups == []
+}
+
+test "a block found more than a hundred times is left out as boilerplate" {
+  let copies = list.repeat(0, 101) |> list.enumerate | (p => file("f#{p.fst}", BLOCK))
+  let found = dups.detect(copies, 6)
+  assert found.groups == []
+  assert found.skipped_common == 2
+}
+
+test "duplicated lines count each line once, beyond the first copy" {
+  let found = dups.detect([file("a", BLOCK), file("b", BLOCK), file("c", BLOCK)], 6)
+  let m = dups_report.metrics(21, found.groups)
+  assert m.duplicated_lines == 14
+  assert m.files_with_duplicates == 3
+  assert m.largest_block == 7
+  assert dups_report.short(m) == "dups dup:66.7% lines:14 groups:1"
+}
+
+test "the assessment follows the percentage" {
+  assert ([0.0, 3.0, 5.0, 10.0, 20.0] | dups_report.assessment)
+    == ["Excellent", "Good", "Moderate", "High", "Very High"]
+}
+
+type Run = { code: Int, err: [String] }
+
+fn quiet(argv: [String]) : Run = handle {
+  handle {
+    cli.run(argv)
+  } with Stdout(()) {
+    print(s, resume) -> resume((), state)
+    return(code) -> code
+  }
+} with Stderr([]) {
+  eprint(s, resume) -> resume((), [...state, s])
+  is_tty(resume) -> resume(false, state)
+  return(code) -> Run { code: code, err: state }
+}
+
+test "the gates fail with exit code 1 after the report, and pass within their limits" {
+  let over = quiet(["dups", "--max-duplicates", "0", "--format", "terse", "fixtures/dups/same"])
+  assert over.code == 1
+  assert over.err == ["error: quality gate failed: 6 duplicate groups found (limit: 0)"]
+  assert quiet(["dups", "--max-duplicates", "6", "--format", "terse", "fixtures/dups/same"]).code
+    == 0
+  let ratio = quiet(["dups", "--max-dup-ratio", "5", "--format", "terse", "fixtures/dups/same"])
+  assert ratio.code == 1
+  assert ratio.err == ["error: quality gate failed: 36.8% duplication ratio exceeds limit of 5.0%"]
+  assert quiet(["dups", "--max-dup-ratio", "40", "--format", "terse", "fixtures/dups/same"]).code
+    == 0
+}
+
+test "no file is no failure, whatever the gates; a ref that does not resolve is" {
+  assert quiet(["dups", "--max-duplicates", "0", "fixtures/empty"]).code == 0
+  let bad = quiet(["dups", "--fail-on-increase", "nope", "--format", "terse", "fixtures/dups/same"])
+  assert bad.code == 1
+  assert bad.err
+    == [
+      "error: cannot resolve ref 'nope': revspec 'nope' not found; class=Reference (4); code=NotFound (-3)"
+    ]
+  assert quiet(["dups", "--fail-on-increase", "HEAD", "--format", "terse", "fixtures/mi/same"]).code
+    == 0
+}

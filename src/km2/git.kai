@@ -23,17 +23,21 @@ fn drain_err(c: Child) : Unit / Process = match process.read_stderr(c) {
 }
 
 #[doc("Runs git and gives its output when it exits with 0; its diagnostics are read and dropped.")]
-pub fn run(args: [String]) : Option[String] / Process = match process.pipe_errs("git", args) {
-  Err(_) -> None
-  Ok(c) -> {
-    let out = process.read_all(c)
-    drain_err(c)
-    match (process.wait(c), out) {
-      (Ok(Exited(0)), Ok(text)) -> Some(text)
-      _ -> None
+pub fn run(args: [String]) : Option[String] / Process = run_program("git", args)
+
+#[doc("Runs a program and gives its output when it exits with 0; its diagnostics are read and dropped.")]
+pub fn run_program(program: String, args: [String]) : Option[String] / Process =
+  match process.pipe_errs(program, args) {
+    Err(_) -> None
+    Ok(c) -> {
+      let out = process.read_all(c)
+      drain_err(c)
+      match (process.wait(c), out) {
+        (Ok(Exited(0)), Ok(text)) -> Some(text)
+        _ -> None
+      }
     }
   }
-}
 
 # Runs git and gives what it wrote on stdout, whatever its exit status.
 fn output(args: [String]) : String / Process = match process.pipe_errs("git", args) {

@@ -1,0 +1,28 @@
+dups fixtures/dups/same
+dups -r fixtures/dups/same
+dups --report --show-all fixtures/dups/same
+dups --format json fixtures/dups/same
+dups --format json --show-all fixtures/dups/same
+dups --format short fixtures/dups/same
+dups --format terse fixtures/dups/same
+dups --include-tests -r fixtures/dups/same
+dups --include-tests --format json fixtures/dups/same
+dups --min-lines 3 -r fixtures/dups/same
+dups --min-lines 3 --format json fixtures/dups/same
+dups --min-lines 12 fixtures/dups/same
+dups --include-ext py -r fixtures/dups/same
+dups --exclude-dir lib -r fixtures/dups/same
+dups --max-duplicates 0 --format terse fixtures/dups/same
+dups --max-duplicates 9 --format terse fixtures/dups/same
+dups --max-dup-ratio 5 --format short fixtures/dups/same
+dups --max-dup-ratio 90 --format short fixtures/dups/same
+dups --format codeclimate fixtures/dups/same
+dups --format json fixtures/empty
+dups fixtures/empty
+dups --max-duplicates 0 fixtures/empty
+dups --min-lines 4 -r src
+dups --min-lines 4 --format json --show-all src
+dups --format json .
+dups -r fixtures/dups/same/
+dups --fail-on-increase nope fixtures/dups/same
+dups --fail-on-increase HEAD --format terse src
