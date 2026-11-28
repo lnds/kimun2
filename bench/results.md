@@ -4,6 +4,21 @@ Measured with `bench/compare.sh`: median wall time of 10 runs after 2 warm-ups, 
 
 Machine: Apple M3 Max, 16 cores. km 0.49.0. km2 0.1.0, single-threaded. Inputs: `kimun/src` at `ebba255` (Rust, 416 files, 2.7 MB), the kaikai 0.196.3 stdlib (96 files), and kaikai 0.196.3 `stdlib`, `examples`, `tests` and `stage2` (6,255 files, 5,847 distinct, intentional syntax errors included).
 
+## `miv` over tree-sitter, Rust, Elixir and Kaikai, on kaikai 0.201.5 (out of budget on memory)
+
+`bench/compare.sh` (median of 10 warm runs, peak RSS from `/usr/bin/time -l`), `km miv --include-ext rs`, `ex` or `kai` and the same for km2, on a machine under load (load average 7.4). km 0.53.0; km2 built with kaikai 0.201.5. Inputs as for `mi` below, except the kaikai stdlib, at `055c7e96d` (95 files): `lnds/kimun` at `8bb7886` (`src`, 261 files), `rust-lang/cargo` at `9b87fe4` (`src`, 253 files), `phoenixframework/phoenix` at `37d3421` (`lib`, 73 files), `plausible/analytics` at `e83d0ba` (`lib`, 536 files) and km2's own `src` (65 files).
+
+| Input | km time | km RSS | km2 time | km2 RSS | time | RSS |
+|---|---|---|---|---|---|---|
+| `kimun/src` | 395 ms | 13.8 MB | 387 ms | 21.4 MB | 0.98× | 1.55× |
+| `cargo/src` | 791 ms | 14.8 MB | 644 ms | 28.6 MB | 0.81× | 1.93× |
+| `phoenix/lib` | 143 ms | 12.6 MB | 169 ms | 25.2 MB | 1.18× | 2.00× |
+| `plausible/lib` | 546 ms | 13.2 MB | 480 ms | 24.7 MB | 0.88× | 1.87× |
+| kaikai stdlib | 132 ms | 12.8 MB | 150 ms | 22.2 MB | 1.13× | 1.73× |
+| km2 `src` | 74 ms | 12.0 MB | 94 ms | 17.1 MB | 1.27× | 1.43× |
+
+Time is within budget; memory is not, and it is `mi`'s excess, which is `hal`'s: `miv` reads a file exactly as `mi` does, one parse and the `hal` and `cycom` captures held at once, and adds a count of the comment lines `mi` already classifies. In the same session km2 `mi` took 712 ms and 28.0 MB on `cargo/src` and 487 ms and 32.7 MB on `plausible/lib`; peak RSS moves by several MB between runs of the same command, with the two fibers that parse.
+
 ## `mi` over tree-sitter, Rust, Elixir and Kaikai, on kaikai 0.201.3 (out of budget on memory)
 
 `bench/compare.sh` (median of 10 warm runs, peak RSS from `/usr/bin/time -l`), `km mi --include-ext rs`, `ex` or `kai` and the same for km2, on a machine under load (load average 5.9). km 0.53.0. Inputs as for `hal` below: `lnds/kimun` at `8bb7886` (`src`, 261 files), `rust-lang/cargo` at `9b87fe4` (`src`, 253 files), `phoenixframework/phoenix` at `37d3421` (`lib`, 73 files), `plausible/analytics` at `e83d0ba` (`lib`, 536 files), the kaikai stdlib at `0990eea3e` (94 files) and km2's own `src`.
