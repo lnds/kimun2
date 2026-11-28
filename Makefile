@@ -40,10 +40,12 @@ gate: gate-km gate-km2
 
 # Differential tests: km and km2 on the same arguments, output compared
 # byte for byte (tests/diff/*.args, one argument set per line), then each
-# file of the language fixtures on its own.
+# file of the language fixtures on its own, then the cases that need git
+# history, on repositories tools/diff-refs.sh builds.
 diff-km: build
 	@cat tests/diff/*.args | bash tools/diff-matrix.sh $(KM2)
 	@bash tools/diff-km.sh --km2 $(KM2) --files fixtures/lang && echo "SAME  loc per file, fixtures/lang"
+	@bash tools/diff-refs.sh $(KM2)
 
 # The language corpus (tests/corpus/repos.tsv): real repositories, two per
 # language, fetched once and compared with km. Not part of ci: it needs

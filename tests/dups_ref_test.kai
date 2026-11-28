@@ -1,0 +1,111 @@
+import fs.dir
+import fs.file
+import path
+import km2.cli
+import km2.git
+
+const BLOCK : String =
+  "fn process() {\n    let x = read();\n    let y = transform(x);\n    write(y);\n    log(\"done\");\n    cleanup();\n}\n"
+
+fn scratch() : String / File + Env + Process =
+  string.trim(git.run_program("mktemp", ["-d", path.join(dir.temp_dir(), "km2-test.XXXXXX")]) ?? "")
+
+fn put(root: String, rel: String, text: String) : Unit / File + Process {
+  let p = path.join(root, rel)
+  git.run_program("mkdir", ["-p", path.dirname(p)]) |> ignore
+  file.write(p, text) |> ignore
+}
+
+fn git_in(root: String, args: [String]) : Unit / Process =
+  git.run_program(
+    "git",
+    [
+      "-C",
+      root,
+      "-c",
+      "user.email=t@example.com",
+      "-c",
+      "user.name=t",
+      "-c",
+      "commit.gpgsign=false",
+      "-c",
+      "protocol.file.allow=always",
+      ...args
+    ]
+  )
+    |> ignore
+
+fn commit(root: String) : Unit / Process {
+  git_in(root, ["add", "-A"])
+  git_in(root, ["commit", "-qm", "c"])
+}
+
+fn repository(root: String) : Unit / File + Process {
+  git_in(root, ["init", "-q"])
+  put(root, "lib/a.rs", BLOCK)
+  put(root, "lib/b.rs", "fn other() {\n    let a = 1;\n}\n")
+}
+
+fn removed(root: String) : Unit / Process = git.run_program("rm", ["-rf", root]) |> ignore
+
+type Run = { code: Int, err: [String] }
+
+fn quiet(argv: [String]) : Run = handle {
+  handle {
+    cli.run(argv)
+  } with Stdout(()) {
+    print(s, resume) -> resume((), state)
+    return(code) -> code
+  }
+} with Stderr([]) {
+  eprint(s, resume) -> resume((), [...state, s])
+  is_tty(resume) -> resume(false, state)
+  return(code) -> Run { code: code, err: state }
+}
+
+fn gate(root: String, git_ref: String) : Run =
+  quiet(["dups", "--fail-on-increase", git_ref, "--format", "terse", root])
+
+test "a copy under export-ignore counts at the ref as in the working tree" {
+  let root = scratch()
+  repository(root)
+  put(root, "ignored/copy.rs", BLOCK)
+  put(root, ".gitattributes", "ignored/ export-ignore\n")
+  commit(root)
+  assert gate(root, "HEAD").code == 0
+  put(root, "lib/c.rs", BLOCK)
+  commit(root)
+  let r = gate(root, "HEAD~1")
+  assert r.code == 1
+  assert r.err
+    == ["error: quality gate failed: duplication increased from 41.18% to 58.33% vs HEAD~1"]
+  removed(root)
+}
+
+test "a submodule is left out at the ref as in the working tree" {
+  let origin = scratch()
+  git_in(origin, ["init", "-q"])
+  put(origin, "copy.rs", BLOCK)
+  commit(origin)
+  let root = scratch()
+  repository(root)
+  git_in(root, ["submodule", "add", "-q", origin, "sub"])
+  commit(root)
+  assert gate(root, "HEAD").code == 0
+  put(root, "lib/c.rs", BLOCK)
+  commit(root)
+  let r = gate(root, "HEAD~1")
+  assert r.code == 1
+  assert r.err
+    == ["error: quality gate failed: duplication increased from 0.00% to 41.18% vs HEAD~1"]
+  removed(root)
+  removed(origin)
+}
+
+test "a PATH that is a file is measured at the ref from its directory" {
+  let root = scratch()
+  repository(root)
+  commit(root)
+  assert gate(path.join(root, "lib/a.rs"), "HEAD").code == 0
+  removed(root)
+}
