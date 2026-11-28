@@ -4,6 +4,23 @@ Measured with `bench/compare.sh`: median wall time of 10 runs after 2 warm-ups, 
 
 Machine: Apple M3 Max, 16 cores. km 0.49.0. km2 0.1.0, single-threaded. Inputs: `kimun/src` at `ebba255` (Rust, 416 files, 2.7 MB), the kaikai 0.196.3 stdlib (96 files), and kaikai 0.196.3 `stdlib`, `examples`, `tests` and `stage2` (6,255 files, 5,847 distinct, intentional syntax errors included).
 
+## `dups`, lexical, on kaikai 0.201.3 (out of budget on time for Reference-LAPACK)
+
+`bench/compare.sh <dir> dups --format json -- dups --format json` (median of 10 warm runs, peak RSS from `/usr/bin/time -l`), load average 4.8. km 0.53.0. Inputs: `lnds/kimun` at `8bb7886` (`src`), the kaikai stdlib at `0990eea3e`, km2's own `src`, and from the corpus `Automattic/wp-calypso` at `1c910322`, `python/cpython` at `22691a3` and `Reference-LAPACK/lapack`.
+
+| Input | km time | km RSS | km2 time | km2 RSS | time | RSS |
+|---|---|---|---|---|---|---|
+| `kimun/src` | 120 ms | 23.5 MB | 173 ms | 20.6 MB | 1.44× | 0.88× |
+| kaikai stdlib | 41.9 ms | 15.4 MB | 55.2 ms | 12.2 MB | 1.32× | 0.79× |
+| km2 `src` | 26.7 ms | 13.2 MB | 38.4 ms | 9.8 MB | 1.44× | 0.74× |
+| `wp-calypso` | 3,641 ms | 376 MB | 4,452 ms | 357 MB | 1.22× | 0.95× |
+| `cpython` | 2,470 ms | 365 MB | 3,693 ms | 325 MB | 1.50× | 0.89× |
+| `lapack` | 2,736 ms | 249 MB | 4,505 ms | 328 MB | 1.65× | 1.32× |
+
+Over the whole corpus (84 repositories, `--format json --show-all`, one run each), output equals km's on all 84; km took 123.1 s and km2 147.0 s, 1.19×. Above 1.5× in that run: Reference-LAPACK 1.59× and fujitsu/compiler-test-suite 1.62× (km 38.6 s and 1.8 GB, km2 62.7 s and 2.9 GB: hundreds of thousands of windows repeated in near-identical test files).
+
+Reading and classifying the lines is shared with `indent`, which km2 runs at 1.27× km on LAPACK; the detection costs the rest. Three changes brought it here without changing any result. Windows that hold a line found nowhere else are never hashed, since they appear once. The duplicated lines are counted by merging sorted ranges rather than through a set. The candidate classes are sorted by their first window: a window belongs to one class only, so that order is the order of their location lists. Before them, LAPACK took 81 s, 23× km: the stdlib hashes an `Int` as itself and picks a bucket by its low bits, so keys packed as `(file << 32) + line` shared one chain per line number. Keys now go through a bijective mixer (`spread` in `src/km2/dups.kai`) until the stdlib mixes them itself.
+
 ## `miv` over tree-sitter, Rust, Elixir and Kaikai, on kaikai 0.201.5 (out of budget on memory)
 
 `bench/compare.sh` (median of 10 warm runs, peak RSS from `/usr/bin/time -l`), `km miv --include-ext rs`, `ex` or `kai` and the same for km2, on a machine under load (load average 7.4). km 0.53.0; km2 built with kaikai 0.201.5. Inputs as for `mi` below, except the kaikai stdlib, at `055c7e96d` (95 files): `lnds/kimun` at `8bb7886` (`src`, 261 files), `rust-lang/cargo` at `9b87fe4` (`src`, 253 files), `phoenixframework/phoenix` at `37d3421` (`lib`, 73 files), `plausible/analytics` at `e83d0ba` (`lib`, 536 files) and km2's own `src` (65 files).
