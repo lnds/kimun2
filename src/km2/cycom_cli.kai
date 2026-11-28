@@ -56,6 +56,7 @@ fn render(c: cli.Context, s: Scale, format: String, files: [FileCycom], min: Int
     "terse" -> Stdout.print(complexity_report.terse(files))
     "github" -> printed(complexity_report.github(s, files, min))
     "codeclimate" -> Stdout.print(complexity_report.codeclimate(s, files, min))
+    "gitlab" -> Stdout.print(complexity_report.codeclimate(s, files, min))
     _ ->
       if cli.boolean(c, "per-function") {
         # A complexity of 0 is shown unless a threshold above 1 is given.

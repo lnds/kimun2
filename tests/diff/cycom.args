@@ -10,3 +10,4 @@ cycom --sort-by avg --format json fixtures/cycom/same
 cycom --min-complexity 4 --per-function fixtures/cycom/same
 cycom --top 1 fixtures/cycom/same
 cycom --format github --min-complexity 5 fixtures/cycom/same
+cycom --format gitlab fixtures/cycom/same
