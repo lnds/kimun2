@@ -1,0 +1,91 @@
+# A walk over a file's captures, in source order, that tells which
+# function each one falls in: a `function` capture opens one, its first
+# `name` names it, and a `scope` (an Elixir `quote`) holds code that
+# belongs to no function around it. A function inside an open one counts
+# in it. What each function counts is the caller's.
+
+import km2.syntax.{Capture}
+
+#[doc("A function read: its name, the line its declaration starts on, and what it counted.")]
+pub type Counted[s] = { name: String, line: Int, counted: s }
+
+# The function being read and the byte where it ends.
+type Open[s] = { fun: Counted[s], to: Int }
+
+# A scope: the function it suspended and the byte where it ends.
+type Scope[s] = { suspended: Option[Open[s]], to: Int }
+
+type Walk[s] = { closed: [Counted[s]], open: Option[Open[s]], scopes: [Scope[s]], outside: s }
+
+fn close[s](w: Walk[s]) : Walk[s] = match w.open {
+  Some(o) -> Walk { ...w, closed: [o.fun, ...w.closed], open: None }
+  None -> w
+}
+
+# A scope ends with the function opened in it; the one it suspended
+# goes on.
+fn leave[s](w: Walk[s]) : Walk[s] = match w.scopes {
+  [sc, ...rest] -> Walk { ...close(w), open: sc.suspended, scopes: rest }
+  [] -> close(w)
+}
+
+# A capture past the end of the open function closes it, and one past
+# the end of the innermost scope leaves it.
+fn at[s](w: Walk[s], c: Capture) : Walk[s] = match (w.open, w.scopes) {
+  (Some(o), _) if c.from >= o.to -> at(close(w), c)
+  (_, [sc, ..._]) if c.from >= sc.to -> at(leave(w), c)
+  _ -> w
+}
+
+fn finished[s](w: Walk[s]) : Walk[s] = match w.scopes {
+  [] -> close(w)
+  _ -> finished(leave(w))
+}
+
+fn named[s](o: Open[s], c: Capture, src: String) : Open[s] =
+  if o.fun.name == "" {
+    Open { ...o, fun: Counted { ...o.fun, name: string.slice(src, c.from, c.to - c.from) } }
+  } else {
+    o
+  }
+
+fn step[s](
+  w: Walk[s],
+  c: Capture,
+  src: String,
+  fresh: s,
+  count: (s, Capture) -> s
+) : Walk[s] = match (c.name, w.open) {
+  ("function", None) ->
+    Walk {
+      ...w,
+      open: Some(Open { fun: Counted { name: "", line: c.row + 1, counted: fresh }, to: c.to })
+    }
+  ("function", Some(_)) -> w
+  ("name", Some(o)) -> Walk { ...w, open: Some(named(o, c, src)) }
+  ("name", None) -> w
+  ("scope", _) ->
+    Walk { ...w, open: None, scopes: [Scope { suspended: w.open, to: c.to }, ...w.scopes] }
+  (_, Some(o)) ->
+    Walk {
+      ...w,
+      open: Some(Open { ...o, fun: Counted { ...o.fun, counted: count(o.fun.counted, c) } })
+    }
+  (_, None) -> Walk { ...w, outside: count(w.outside, c) }
+}
+
+#[doc("The functions of `caps`, in source order, each with what `count` made of its captures from `fresh`, and what it made of the captures outside every function.")]
+pub fn walk[s](
+  caps: [Capture],
+  src: String,
+  fresh: s,
+  count: (s, Capture) -> s
+) : ([Counted[s]], s) {
+  let w = caps
+    |> list.foldl(
+      Walk { closed: [], open: None, scopes: [], outside: fresh },
+      (w, c) => step(at(w, c), c, src, fresh, count)
+    )
+    |> finished
+  (list.reverse(w.closed), w.outside)
+}

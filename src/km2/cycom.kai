@@ -2,6 +2,8 @@
 # file's `cycom` query. A function is 1 plus its branches; the code
 # outside every function is one more entry, `<file>`.
 
+import km2.function_walk
+import km2.function_walk.{Counted}
 import km2.syntax.{Capture}
 
 #[doc("McCabe's bands, as km names them.")]
@@ -53,97 +55,22 @@ fn outside(caps: [Capture], blocks: [(Int, Int)], acc: [Capture]) : [Capture] =
       }
   }
 
-# The function being read: its name once seen, first line, end byte and
-# branches.
-type Open = { name: String, line: Int, to: Int, branches: Int }
+# The branches a function counts, and the row of its last anonymous
+# function, whose arrows are no branch.
+type Branches = { count: Int, lambda_row: Int }
 
-# A scope whose code belongs to no function around it (an Elixir
-# `quote`): the function it suspended and the byte where it ends.
-type Scope = { suspended: Option[Open], to: Int }
+fn add(b: Branches, d: Int) : Branches = Branches { ...b, count: b.count + d }
 
-# What the walk has counted: the functions closed, the one open, the
-# scopes open, the branches outside any function, and the row of the
-# last anonymous function.
-type Tally = {
-  closed: [FunctionCycom],
-  open: Option[Open],
-  scopes: [Scope],
-  outside: Int,
-  lambda_row: Int
-}
-
-fn close(t: Tally) : Tally = match t.open {
-  Some(o) -> Tally {
-    ...t,
-    closed: [
-      FunctionCycom { name: o.name, start_line: o.line, complexity: 1 + o.branches },
-      ...t.closed
-    ],
-    open: None
-  }
-  None -> t
-}
-
-# A scope ends with the function opened in it; the one it suspended
-# goes on.
-fn leave(t: Tally) : Tally = match t.scopes {
-  [s, ...rest] -> Tally { ...close(t), open: s.suspended, scopes: rest }
-  [] -> close(t)
-}
-
-# A capture past the end of the open function closes it, and one past
-# the end of the innermost scope leaves it.
-fn at(t: Tally, c: Capture) : Tally = match (t.open, t.scopes) {
-  (Some(o), _) if c.from >= o.to -> at(close(t), c)
-  (_, [s, ..._]) if c.from >= s.to -> at(leave(t), c)
-  _ -> t
-}
-
-fn finished(t: Tally) : Tally = if t.scopes == [] { close(t) } else { finished(leave(t)) }
-
-fn add(t: Tally, d: Int) : Tally = match t.open {
-  Some(o) -> Tally { ...t, open: Some(Open { ...o, branches: o.branches + d }) }
-  None -> Tally { ...t, outside: t.outside + d }
-}
-
-fn named(t: Tally, c: Capture, src: String) : Tally = match t.open {
-  Some(o) ->
-    if o.name == "" {
-      Tally { ...t, open: Some(Open { ...o, name: string.slice(src, c.from, c.to - c.from) }) }
-    } else {
-      t
-    }
-  None -> t
-}
-
-# A function inside an open one counts in it, as its closures do.
-fn opened(t: Tally, c: Capture) : Tally = match t.open {
-  Some(_) -> t
-  None -> Tally { ...t, open: Some(Open { name: "", line: c.row + 1, to: c.to, branches: 0 }) }
-}
-
-fn step(t: Tally, c: Capture, src: String) : Tally = match c.name {
-  "function" -> opened(t, c)
-  "name" -> named(t, c, src)
-  "branch" -> add(t, 1)
-  "unbranch" -> add(t, -1)
-  "arrow" -> if t.lambda_row == c.row { t } else { add(t, 1) }
-  "unarrow" -> if t.lambda_row == c.row { t } else { add(t, -1) }
-  "lambda" -> Tally { ...t, lambda_row: c.row }
-  "scope" ->
-    Tally { ...t, open: None, scopes: [Scope { suspended: t.open, to: c.to }, ...t.scopes] }
-  _ -> t
+fn step(b: Branches, c: Capture) : Branches = match c.name {
+  "branch" -> add(b, 1)
+  "unbranch" -> add(b, -1)
+  "arrow" -> if b.lambda_row == c.row { b } else { add(b, 1) }
+  "unarrow" -> if b.lambda_row == c.row { b } else { add(b, -1) }
+  "lambda" -> Branches { ...b, lambda_row: c.row }
+  _ -> b
 }
 
 fn by_start(a: Capture, b: Capture) : Int = a.from - b.from
-
-fn tally(caps: [Capture], src: String) : Tally =
-  caps
-    |> list.foldl(
-      Tally { closed: [], open: None, scopes: [], outside: 0, lambda_row: -1 },
-      (t, c) => step(at(t, c), c, src)
-    )
-    |> finished
 
 # The captures outside every `ignore` capture, which spans documentation.
 fn undocumented(caps: [Capture], to: Int, acc: [Capture]) : [Capture] = match caps {
@@ -161,11 +88,25 @@ fn undocumented(caps: [Capture], to: Int, acc: [Capture]) : [Capture] = match ca
 fn count(caps: [Capture], name: String) : Int =
   caps |> list.foldl(0, (n, c) => if c.name == name { n + 1 } else { n })
 
-# Every top-level comment is an item too: a file has code when some
-# item is not one.
-fn has_code(caps: [Capture]) : Bool = count(caps, "item") > count(caps, "comment")
+#[doc("Whether captures hold code: some top-level item is no comment, as every top-level comment is an item too.")]
+pub fn has_code(caps: [Capture]) : Bool = count(caps, "item") > count(caps, "comment")
 
-fn summed(path: String, language: String, functions: [FunctionCycom]) : FileCycom {
+#[doc("A file's functions with their total, maximum and average complexity; the code outside them comes first as `<file>` with `outside`, when there is no function or `adds` holds.")]
+pub fn summed[a](
+  path: String,
+  language: String,
+  found: [Counted[a]],
+  complexity: (a) -> Int,
+  outside: Int,
+  adds: Bool
+) : FileCycom {
+  let read = found
+    | (f => FunctionCycom { name: f.name, start_line: f.line, complexity: complexity(f.counted) })
+  let functions = if read == [] or adds {
+    [FunctionCycom { name: OUTSIDE, start_line: 1, complexity: outside }, ...read]
+  } else {
+    read
+  }
   let total = functions |> list.foldl(0, (s, f) => s + f.complexity)
   FileCycom {
     path: path,
@@ -177,6 +118,10 @@ fn summed(path: String, language: String, functions: [FunctionCycom]) : FileCyco
   }
 }
 
+#[doc("The captures in source order, but those in documentation and in the line ranges left out.")]
+pub fn kept(caps: [Capture], excluded: [(Int, Int)]) : [Capture] =
+  outside(undocumented(list.sort_by(caps, by_start), 0, []), excluded, [])
+
 #[doc("A file's cyclomatic complexity from its source, its query captures and the line ranges left out (tests, first and last line); none when it has no code.")]
 pub fn analyze(
   path: String,
@@ -185,19 +130,11 @@ pub fn analyze(
   excluded: [(Int, Int)],
   caps: [Capture]
 ) : Option[FileCycom] {
-  let kept = outside(undocumented(list.sort_by(caps, by_start), 0, []), excluded, [])
-  if not has_code(kept) {
+  let read = kept(caps, excluded)
+  if not has_code(read) {
     None
   } else {
-    let t = tally(kept, src)
-    let functions = list.reverse(t.closed)
-    let outside = FunctionCycom { name: OUTSIDE, start_line: 1, complexity: 1 + t.outside }
-    Some(
-      summed(path, language, if functions == [] or t.outside > 0 {
-        [outside, ...functions]
-      } else {
-        functions
-      })
-    )
+    let (found, out) = function_walk.walk(read, src, Branches { count: 0, lambda_row: -1 }, step)
+    Some(summed(path, language, found, b => 1 + b.count, 1 + out.count, out.count > 0))
   }
 }

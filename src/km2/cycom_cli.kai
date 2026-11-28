@@ -1,8 +1,11 @@
 # The `cycom` command: walks the code files, parses those of a language
-# with a grammar, and reports their cyclomatic complexity as km does.
+# with a grammar, and reports their cyclomatic complexity as km does. What
+# it shares with `cogcom`, the other complexity per function, lives here.
 
 import ahu.cli
 import km2.churn
+import km2.complexity_report
+import km2.complexity_report.{Scale}
 import km2.cycom
 import km2.cycom.{FileCycom}
 import km2.cycom_report
@@ -22,15 +25,13 @@ const QUERY : String = "cycom"
 pub fn tests_left_out(w: Common, p: Parsed) : [(Int, Int)] =
   if w.exclude_tests and p.spec.name == "Rust" { rust_tests.test_blocks(p.src) } else { [] }
 
+#[doc("The path of a parsed file as the reports show it.")]
+pub fn shown(w: Common, repo: Option[git.Repo], p: Parsed) : String =
+  indent.shown(repo, w.root, p.source.path)
+
 fn of_text(w: Common, repo: Option[git.Repo], p: Parsed) : [FileCycom] / Trees {
   let caps = Trees.captures(p.grammar, QUERY, p.src)
-  match cycom.analyze(
-    indent.shown(repo, w.root, p.source.path),
-    p.spec.name,
-    p.src,
-    tests_left_out(w, p),
-    caps
-  ) {
+  match cycom.analyze(shown(w, repo, p), p.spec.name, p.src, tests_left_out(w, p), caps) {
     Some(f) -> [f]
     None -> []
   }
@@ -47,38 +48,47 @@ pub fn sorted(files: [FileCycom], by: String) : [FileCycom] = match by {
 
 fn printed(s: String) : Unit / Stdout = if s == "" { () } else { Stdout.print(s) }
 
-fn render(c: cli.Context, format: String, files: [FileCycom], min: Int) : Unit / Stdout {
+fn render(c: cli.Context, s: Scale, format: String, files: [FileCycom], min: Int) : Unit / Stdout {
   let shown = history_report.shown_count(format, cli.integer(c, "top"), list.length(files))
   match format {
-    "json" -> Stdout.print(cycom_report.to_json(list.take(files, shown)))
-    "short" -> Stdout.print(cycom_report.short(files))
-    "terse" -> Stdout.print(cycom_report.terse(files))
-    "github" -> printed(cycom_report.github(files, min))
-    "codeclimate" -> Stdout.print(cycom_report.codeclimate(files, min))
+    "json" -> Stdout.print(complexity_report.to_json(s, list.take(files, shown)))
+    "short" -> Stdout.print(complexity_report.short(s, files))
+    "terse" -> Stdout.print(complexity_report.terse(files))
+    "github" -> printed(complexity_report.github(s, files, min))
+    "codeclimate" -> Stdout.print(complexity_report.codeclimate(s, files, min))
     _ ->
       if cli.boolean(c, "per-function") {
-        Stdout.print(cycom_report.per_function(list.take(files, shown), min))
+        # A complexity of 0 is shown unless a threshold above 1 is given.
+        let least = if min > 1 { min } else { 0 }
+        Stdout.print(complexity_report.per_function(s, list.take(files, shown), least))
       } else {
-        Stdout.print(cycom_report.table(files, shown))
+        Stdout.print(complexity_report.table(s, files, shown))
       }
   }
 }
 
-fn run_cycom(
-  c: cli.Context
+#[doc("Runs a complexity command: measures each file with `queries` through `measure`, keeps the files a function of which reaches `--min-complexity`, and writes them sorted in the format asked for.")]
+pub fn run_complexity(
+  c: cli.Context,
+  s: Scale,
+  queries: [String],
+  measure: (Common, Option[git.Repo], Parsed) -> [FileCycom] / Trees
 ) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn =
   walk_cli.walking(c, (cfg, w) => {
     let repo = ok(git.discover(w.root))
     let min = cli.integer(c, "min-complexity") ?? 1
-    let files =
-      tree_walk.measured(QUERY, churn.measured_files(w, cfg.separate), p => of_text(w, repo, p))
+    let files = tree_walk.measured_each(
+      queries,
+      churn.measured_files(w, cfg.separate),
+      p => measure(w, repo, p)
+    )
     let kept = if min > 1 { files |? (f => f.max >= min) } else { files }
-    Ok(render(c, w.format, sorted(kept, cli.text(c, "sort-by") ?? "total"), min))
+    Ok(render(c, s, w.format, sorted(kept, cli.text(c, "sort-by") ?? "total"), min))
   })
 
-#[doc("The `cycom` command, with `km cycom`'s arguments and options.")]
-pub fn command() : cli.Command[File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn] =
-  cli.command("cycom", "Analyze cyclomatic complexity per file and per function", run_cycom)
+#[doc("A complexity command's options after the common ones: `--min-complexity`, `--top`, `--per-function` and `--sort-by`.")]
+pub fn with_complexity_options[e](cmd: cli.Command[e]) : cli.Command[e] =
+  cmd
     |> walk_cli.with_common
     |> cli.with_option(
       cli.integer_option_with_default(
@@ -93,3 +103,13 @@ pub fn command() : cli.Command[File + Env + Process + Stdout + Stderr + Clock + 
     |> walk_cli.with_sort_by("Sort by metric: total, max, or avg (default: total)", "total", [
       "total", "max", "avg"
     ])
+
+fn run_cycom(
+  c: cli.Context
+) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn =
+  run_complexity(c, cycom_report.scale(), [QUERY], of_text)
+
+#[doc("The `cycom` command, with `km cycom`'s arguments and options.")]
+pub fn command() : cli.Command[File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn] =
+  cli.command("cycom", "Analyze cyclomatic complexity per file and per function", run_cycom)
+    |> with_complexity_options
