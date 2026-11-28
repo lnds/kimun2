@@ -17,7 +17,11 @@
 - The worktree's `../kimun`, `../kaikai` and `../minerva` do not resolve, and the installed kai is 0.201.5 against the pinned 0.201.3. A 0.201.3 toolchain was downloaded to the scratchpad and `make ci` run with `KAI=`; the lines naming sibling repositories were run from the main checkout.
 - The sandbox refuses any command whose text contains "git", "github" included, beside a `cd` or a variable; wrapper scripts in the scratchpad were the way through.
 
+- Returned from review: `git archive` applied `export-ignore` and `export-subst` and wrote no submodule, so the two sides of `--fail-on-increase` measured different files and the gate gave km's opposite answer. Behind it was a gap in km2's walk, shared by every command: it went into repositories nested in the tree, which km's walk stops at. Neither the fixtures nor the corpus (shallow clones, no nested `.git`) could show it; repositories built for the case (`tools/diff-refs.sh`) did.
+
 ## What to do differently
+
+- Test a gate on the situations that change which files each side reads (attributes, submodules, nested clones), not only on a plain increase: equal output on real repositories says nothing about a comparison between two trees.
 
 - Run the corpus with the first working build, before the fixtures: it is where the performance cliffs are.
 - Profile before optimising: the first guess (the window table) was not where the time went.
@@ -26,6 +30,6 @@
 ## Left open
 
 - Time is over budget on Reference-LAPACK (1.65×) and fujitsu (1.62×, 1.6× on memory); the rest of the corpus is 1.19× in total. Line reading alone, shared with `indent`, is 1.27× km on LAPACK.
-- `--fail-on-increase` writes the ref with `git archive`, which honours `export-ignore` and `export-subst` where km's libgit2 does not; submodules and nested repositories are not handled, as km2's walk does not handle them either.
+- `--fail-on-increase` with `[walk] submodules = true` and a nested repository fails with a message instead of reading the submodules at the ref, as km does.
 - A bad `--max-dup-ratio`, or a negative `--min-lines` or `--max-duplicates`, exits 1 where km exits 2: ahu.cli has no real option and no unsigned one.
 - The stdlib's `Int` hashing (finding 5) is not reported upstream from this lane.
