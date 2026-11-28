@@ -1,0 +1,42 @@
+# The `miv` command: the files `mi` reads, each parsed once, reported
+# with verifysoft's variant of the Maintainability Index as km does.
+
+import ahu.cli
+import km2.history_report
+import km2.mi_cli
+import km2.miv
+import km2.miv.{FileMiv}
+import km2.miv_report
+import km2.walk_cli
+
+#[doc("Files by `--sort-by`: mi (the default) lowest first; volume, complexity or loc highest first; ties in walk order.")]
+pub fn sorted(files: [FileMiv], by: String) : [FileMiv] =
+  mi_cli.sorted_on(files, by, f => (f.volume, f.complexity, f.loc, f.score))
+
+fn render(c: cli.Context, format: String, files: [FileMiv]) : Result[Unit, String] / Stdout {
+  let shown = history_report.shown_count(format, cli.integer(c, "top"), list.length(files))
+  match format {
+    "json" -> Ok(Stdout.print(miv_report.to_json(list.take(files, shown))))
+    "short" -> Ok(Stdout.print(miv_report.short(files)))
+    "terse" -> Ok(Stdout.print(miv_report.terse(files)))
+    "table" -> Ok(Stdout.print(miv_report.table(files, shown)))
+    _ -> Err(history_report.CI_FORMAT_ONLY)
+  }
+}
+
+fn run_miv(
+  c: cli.Context
+) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn =
+  walk_cli.walking(c, (cfg, w) => {
+    let files = mi_cli.measured(w, cfg.separate, miv.analyze)
+    render(c, w.format, sorted(files, cli.text(c, "sort-by") ?? "mi"))
+  })
+
+#[doc("The `miv` command, with `km miv`'s arguments and options.")]
+pub fn command() : cli.Command[File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn] =
+  cli.command(
+    "miv",
+    "Compute Maintainability Index per file (verifysoft variant, with comment weight)",
+    run_miv
+  )
+    |> mi_cli.with_options

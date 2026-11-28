@@ -1,0 +1,22 @@
+miv fixtures/miv/same
+miv --format json fixtures/miv/same
+miv --format short fixtures/miv/same
+miv --format terse fixtures/miv/same
+miv --sort-by volume fixtures/miv/same
+miv --sort-by complexity --format json fixtures/miv/same
+miv --sort-by loc fixtures/miv/same
+miv --include-tests fixtures/miv/same
+miv --include-tests --format json fixtures/miv/same
+miv --top 2 fixtures/miv/same
+miv --top 2 --format json fixtures/miv/same
+miv --include-ext ex --format short fixtures/miv/same
+miv --include-ext kai --format json fixtures/miv/same
+miv fixtures/mi/same
+miv --format json fixtures/mi/same
+miv --format short fixtures/mi/same
+miv fixtures/empty
+miv --format short fixtures/empty
+miv --format terse fixtures/empty
+miv --format json fixtures/empty
+miv fixtures/lang/css
+miv --format json fixtures/lang/css

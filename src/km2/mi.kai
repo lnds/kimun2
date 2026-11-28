@@ -1,10 +1,11 @@
 # `mi`: the Maintainability Index of a file, in Visual Studio's variant:
 # from its Halstead volume, its cyclomatic complexity and its code lines,
-# on a scale of 0 to 100, without a term for comments.
+# on a scale of 0 to 100, without a term for comments. What it reads
+# from a file is also what the verifysoft variant (`miv`) is computed from.
 
 import km2.cycom
 import km2.hal
-import km2.lines.{LineKind, Code}
+import km2.lines.{LineKind, Code, Comment}
 import km2.syntax.{Capture}
 
 #[doc("The queries a file's index is read from, in the order `Read` takes their captures.")]
@@ -33,18 +34,29 @@ pub type FileMi = {
   score: Real
 }
 
-#[doc("`max(0, (171 - 5.2 ln V - 0.23 G - 16.2 ln LOC) * 100 / 171)`; none without volume, complexity or code lines.")]
-pub fn score(volume: Real, complexity: Int, loc: Int) : Option[Real] =
+#[doc("What either variant of the index is computed from: a file's Halstead volume, its total cyclomatic complexity, its code lines and its comment lines.")]
+pub type Inputs = { volume: Real, complexity: Int, loc: Int, comments: Int }
+
+#[doc("`171 - 5.2 ln V - 0.23 G - 16.2 ln LOC`, the index before a variant scales it; none without volume, complexity or code lines.")]
+pub fn raw(volume: Real, complexity: Int, loc: Int) : Option[Real] =
   if loc == 0 or volume <= 0.0 or complexity == 0 {
     None
   } else {
-    let raw = 171.0 -
-      5.2 * real_log(volume) -
-      0.23 * int_to_real(complexity) -
-      16.2 * real_log(int_to_real(loc))
-    let normal = raw * 100.0 / 171.0
-    Some(if normal > 0.0 { normal } else { 0.0 })
+    Some(
+      171.0 -
+        5.2 * real_log(volume) -
+        0.23 * int_to_real(complexity) -
+        16.2 * real_log(int_to_real(loc))
+    )
   }
+
+#[doc("`max(0, raw * 100 / 171)`, Visual Studio's scale of the index; none without volume, complexity or code lines.")]
+pub fn score(volume: Real, complexity: Int, loc: Int) : Option[Real] =
+  raw(volume, complexity, loc)
+    |> option.map(r => {
+      let normal = r * 100.0 / 171.0
+      if normal > 0.0 { normal } else { 0.0 }
+    })
 
 #[doc("The source of a file as its index reads it: its text, the kind of each line, the line ranges left out as tests, and the captures of its `hal` and `cycom` queries.")]
 pub type Read = {
@@ -57,28 +69,42 @@ pub type Read = {
 
 #[doc("A file's index from its Halstead volume, its total cyclomatic complexity and its code lines; none when `hal` or `cycom` measures nothing in it.")]
 pub fn analyze(path: String, language: String, r: Read) : Option[FileMi] {
-  let h = hal.analyze(r.tokens, r.src, r.kinds, path, language)!
-  let c = cycom.analyze(path, language, r.src, r.tests, r.branches)!
-  let loc = list.count(r.kinds, k => k == Code)
-  score(h.volume, c.total, loc)
+  let of = inputs(path, language, r)!
+  score(of.volume, of.complexity, of.loc)
     |> option.map(
       s => FileMi {
         path: path,
         language: language,
-        volume: h.volume,
-        complexity: c.total,
-        loc: loc,
+        volume: of.volume,
+        complexity: of.complexity,
+        loc: of.loc,
         score: s
       }
     )
 }
 
-#[doc("The index of a set of files: the mean of their scores weighted by their code lines, 0 for none.")]
-pub fn weighted(files: [FileMi]) : Real {
-  let (sum, lines) = files
-    |> list.foldl((0.0, 0), (acc, f) => {
+#[doc("What a file's index is computed from; none when `hal` or `cycom` measures nothing in it.")]
+pub fn inputs(path: String, language: String, r: Read) : Option[Inputs] {
+  let h = hal.analyze(r.tokens, r.src, r.kinds, path, language)!
+  let c = cycom.analyze(path, language, r.src, r.tests, r.branches)!
+  Some(Inputs {
+    volume: h.volume,
+    complexity: c.total,
+    loc: list.count(r.kinds, k => k == Code),
+    comments: list.count(r.kinds, k => k == Comment)
+  })
+}
+
+#[doc("The mean of scores, each weighted by the code lines it comes with and a score below 0 taken as 0, so that an unbounded negative index does not outweigh every other file; 0 for none.")]
+pub fn weighted_mean(scored: [(Real, Int)]) : Real {
+  let (sum, lines) = scored
+    |> list.foldl((0.0, 0), (acc, x) => {
       let (s, n) = acc
-      (s + f.score * int_to_real(f.loc), n + f.loc)
+      let (score, loc) = x
+      (s + (if score > 0.0 { score } else { 0.0 }) * int_to_real(loc), n + loc)
     })
   if lines == 0 { 0.0 } else { sum / int_to_real(lines) }
 }
+
+#[doc("The index of a set of files: the mean of their scores weighted by their code lines, 0 for none.")]
+pub fn weighted(files: [FileMi]) : Real = weighted_mean(files | (f => (f.score, f.loc)))

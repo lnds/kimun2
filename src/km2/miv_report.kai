@@ -1,0 +1,87 @@
+# The outputs of `km miv`: table, JSON and the one-line summaries.
+
+import encoding.json
+import encoding.json_bind.{JsonValue, JArr, JObj, JStr, JNum, JReal}
+import km2.file_table
+import km2.history_report
+import km2.mi_report
+import km2.mi_report.{fixed, left}
+import km2.miv
+import km2.miv.{FileMiv, MivLevel, MivGood, MivModerate, MivDifficult}
+
+fn label(l: MivLevel) : String = match l {
+  MivGood -> "good"
+  MivModerate -> "moderate"
+  MivDifficult -> "difficult"
+}
+
+fn level(f: FileMiv) : MivLevel = miv.level_of(f.score)
+
+# Volume, complexity, code lines, comment percentage, the index
+# without comments and the index.
+fn columns(cells: [String]) : String =
+  list.zip(cells, [9, 5, 5, 5, 7, 7])
+    | (c => {
+      let (cell, width) = c
+      history_report.right(cell, width)
+    })
+    |> string.join(" ")
+
+fn row(f: FileMiv, w: Int) : String {
+  let cells = [
+    fixed(f.volume),
+    "#{f.complexity}",
+    "#{f.loc}",
+    fixed(f.comment_percent),
+    fixed(f.woc),
+    fixed(f.score)
+  ]
+  " #{left(f.path, w)}  #{columns(cells)}  #{label(level(f))}"
+}
+
+fn totals(files: [FileMiv], shown: Int, w: Int) : String {
+  let loc = files |> list.foldl(0, (n, f) => n + f.loc)
+  let cells = ["", "", "#{loc}", "", "", fixed(miv.weighted(files))]
+  "#{left(file_table.total_label(list.length(files), shown), w + 1)}  #{columns(cells)}"
+}
+
+fn listed(files: [FileMiv], shown: Int) : String {
+  let rows = list.take(files, shown)
+  let w = file_table.widest(rows | .path, 4)
+  file_table.framed(
+    "Maintainability Index",
+    if w + 53 > 80 { w + 53 } else { 80 },
+    " #{left("File", w)}  #{columns(["Volume", "Cyclo", "LOC", "Cmt%", "MIwoc", "MI"])}  Level",
+    rows | (f => row(f, w)),
+    totals(files, shown, w)
+  )
+}
+
+#[doc("The table of `km miv`: the first `shown` files, the code lines and the weighted index of all.")]
+pub fn table(files: [FileMiv], shown: Int) : String =
+  if files == [] { "No recognized source files found." } else { listed(files, shown) }
+
+fn entry(f: FileMiv) : JsonValue =
+  JObj(
+    mi_report.measured_fields(f.path, f.language, f.volume, f.complexity, f.loc)
+      ++ [
+        ("comment_lines", JNum(f.comments)),
+        ("comment_percent", JReal(f.comment_percent)),
+        ("mi_woc", JReal(f.woc)),
+        ("mi_cw", JReal(f.cw)),
+        ("mi_score", JReal(f.score)),
+        ("level", JStr(label(level(f))))
+      ]
+  )
+
+#[doc("The JSON of `km miv`: one entry per file.")]
+pub fn to_json(files: [FileMiv]) : String = json.json_encode_pretty(JArr(files | entry), 2)
+
+fn in_level(files: [FileMiv], l: MivLevel) : Int = list.count(files, f => level(f) == l)
+
+#[doc("The one-line summary of `--format short`.")]
+pub fn short(files: [FileMiv]) : String =
+  "miv files:#{list.length(files)} avg:#{terse(files)} good:#{in_level(files, MivGood)} mod:#{in_level(files, MivModerate)} diff:#{in_level(files, MivDifficult)}"
+
+#[doc("The weighted index of `--format terse`.")]
+pub fn terse(files: [FileMiv]) : String = fixed(miv.weighted(files))

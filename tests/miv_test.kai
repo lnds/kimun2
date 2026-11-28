@@ -1,0 +1,203 @@
+import fs.file
+import km2.indent
+import km2.languages
+import km2.mi
+import km2.mi.{Inputs}
+import km2.mi_report
+import km2.miv
+import km2.miv.{FileMiv, MivGood, MivModerate, MivDifficult}
+import km2.miv_cli
+import km2.miv_report
+import km2.rust_tests
+import km2.syntax
+import km2.syntax.{Trees}
+
+const DIR : String = "fixtures"
+
+fn captured(grammar: String, src: String) : [[syntax.Capture]] / Ffi =
+  syntax.with_trees(
+    mi.QUERIES | (q => (grammar, q)),
+    () => Trees.captures_each(grammar, mi.QUERIES, src)
+  )
+
+fn measured(name: String, grammar: String, exclude_tests: Bool) : Option[FileMiv] / File + Ffi =
+  match (file.read("#{DIR}/#{name}"), languages.by_name(name)) {
+    (Ok(src), Some(spec)) -> {
+      let (_, kinds) = indent.classified(spec, src, exclude_tests)
+      let tests =
+        if exclude_tests and spec.name == "Rust" { rust_tests.test_blocks(src) } else { [] }
+      match captured(grammar, src) {
+        [tokens, branches] ->
+          miv.analyze(name, spec.name, mi.Read {
+            src: src,
+            kinds: kinds,
+            tests: tests,
+            tokens: tokens,
+            branches: branches
+          })
+        _ -> None
+      }
+    }
+    _ -> None
+  }
+
+# Code lines, comment lines, and the comment percentage, the index
+# without comments and the index to one decimal.
+fn row(name: String, grammar: String, exclude_tests: Bool) : (Int, Int, [String]) / File + Ffi =
+  match measured(name, grammar, exclude_tests) {
+    Some(f) -> (f.loc, f.comments, [f.comment_percent, f.woc, f.score] | mi_report.fixed)
+    None -> (0, 0, [])
+  }
+
+fn file_of(path: String, volume: Real, complexity: Int, loc: Int, comments: Int) : FileMiv =
+  miv.index(
+    path,
+    "Rust",
+    Inputs { volume: volume, complexity: complexity, loc: loc, comments: comments }
+  ) ?? FileMiv {
+    path: path,
+    language: "none",
+    volume: 0.0,
+    complexity: 0,
+    loc: 0,
+    comments: 0,
+    comment_percent: 0.0,
+    woc: 0.0,
+    cw: 0.0,
+    score: 0.0
+  }
+
+fn close(a: Real, b: Real) : Bool = a - b < 0.000000001 and b - a < 0.000000001
+
+test "rust, elixir and kaikai: lines, comment share and index as km reports them" {
+  assert row("miv/same/documented.rs", "rust", true) == ((14, 13, ["48.1", "99.7", "149.2"]))
+  assert row("miv/same/ledger.ex", "elixir", true) == ((19, 7, ["26.9", "90.8", "134.8"]))
+  assert row("miv/same/tally.kai", "kaikai", true) == ((8, 4, ["33.3", "105.2", "151.7"]))
+}
+
+test "without comments the index is the one without comments" {
+  match measured("miv/same/bare.rs", "rust", true) {
+    Some(f) -> {
+      assert ((f.comments, f.comment_percent, f.cw)) == ((0, 0.0, 0.0))
+      assert f.score == f.woc
+    }
+    None -> {
+      assert false
+    }
+  }
+}
+
+test "rust: the comments of inline tests count when tests are included" {
+  assert row("miv/same/tested.rs", "rust", true) == ((9, 1, ["10.0", "110.3", "140.8"]))
+  let (loc, comments, _) = row("miv/same/tested.rs", "rust", false)
+  assert ((loc, comments)) == ((19, 4))
+}
+
+test "a file of comments has no index" {
+  assert measured("miv/same/notes.ex", "elixir", true) == None
+}
+
+test "the bands: moderate, and difficult below zero" {
+  assert row("miv/same/steady.rs", "rust", true) == ((72, 1, ["1.4", "57.1", "69.2"]))
+  assert row("mi/same/dense.rs", "rust", true) == ((360, 1, ["0.3", "-18.3", "-12.8"]))
+}
+
+test "volume and complexity are those of hal and cycom, where they differ from km's; the comments are km's" {
+  match measured("miv/differ/inherited.rs", "rust", true) {
+    Some(f) -> {
+      assert ((f.complexity, f.loc, f.comments)) == ((2, 6, 5))
+      assert f.volume == 32.0 * real_log2(18.0)
+      assert ([f.comment_percent, f.woc, f.score] | mi_report.fixed) == ["45.5", "116.1", "165.3"]
+    }
+    None -> {
+      assert false
+    }
+  }
+}
+
+test "the index is the unscaled index plus the weight of the comments" {
+  let f = file_of("a.rs", 100.0, 4, 10, 10)
+  let woc = 171.0 - 5.2 * real_log(100.0) - 0.23 * 4.0 - 16.2 * real_log(10.0)
+  assert f.woc == woc
+  assert f.comment_percent == 50.0
+  assert f.cw == miv.comment_weight(50.0)
+  assert f.score == woc + f.cw
+}
+
+test "the weight of the comments follows verifysoft's formula, the percentage in radians" {
+  assert miv.comment_weight(0.0) == 0.0
+  assert close(miv.comment_weight(20.0), 50.0 * real_sin(real_sqrt(2.46 * 0.3490658503988659)))
+  assert close(miv.comment_weight(20.0), 39.98098782328713)
+}
+
+test "the comment percentage is over code and comment lines" {
+  assert miv.comment_percent(30, 10) == 25.0
+  assert miv.comment_percent(10, 0) == 0.0
+  assert miv.comment_percent(0, 0) == 0.0
+}
+
+test "no index without volume, complexity or code lines" {
+  let of = (volume: Real, complexity: Int, loc: Int) => miv.index("a.rs", "Rust", Inputs {
+    volume: volume,
+    complexity: complexity,
+    loc: loc,
+    comments: 3
+  })
+  assert of(0.0, 1, 1) == None
+  assert of(1.0, 0, 1) == None
+  assert of(1.0, 1, 0) == None
+}
+
+test "good from 85, moderate from 65, difficult below" {
+  assert miv.level_of(85.0) == MivGood
+  assert miv.level_of(84.99) == MivModerate
+  assert miv.level_of(65.0) == MivModerate
+  assert miv.level_of(64.99) == MivDifficult
+  assert miv.level_of(-12.8) == MivDifficult
+}
+
+test "the index of a set weighs each file by its code lines and takes a negative index as zero" {
+  let small = file_of("a.rs", 100.0, 1, 10, 0)
+  let large = file_of("b.rs", 100.0, 1, 30, 0)
+  let dense = file_of("c.rs", 100000.0, 400, 60, 0)
+  assert dense.score < 0.0
+  assert miv.weighted([small, large]) == (small.score * 10.0 + large.score * 30.0) / 40.0
+  assert miv.weighted([small, dense]) == small.score * 10.0 / 70.0
+  assert miv.weighted([]) == 0.0
+}
+
+test "sorted by mi lowest first, by the others highest first, ties in walk order" {
+  let a = file_of("a.rs", 100.0, 3, 10, 0)
+  let b = file_of("b.rs", 300.0, 1, 10, 0)
+  let c = file_of("c.rs", 100.0, 3, 20, 20)
+  let paths = (by: String) => (miv_cli.sorted([a, b, c], by) | .path)
+  assert paths("mi") == ["b.rs", "a.rs", "c.rs"]
+  assert paths("volume") == ["b.rs", "a.rs", "c.rs"]
+  assert paths("complexity") == ["a.rs", "c.rs", "b.rs"]
+  assert paths("loc") == ["c.rs", "a.rs", "b.rs"]
+}
+
+test "no files: km's summaries of nothing" {
+  assert miv_report.short([]) == "miv files:0 avg:0.0 good:0 mod:0 diff:0"
+  assert miv_report.terse([]) == "0.0"
+  assert miv_report.table([], 20) == "No recognized source files found."
+}
+
+test "the summary counts the files of each band" {
+  let files = [
+    file_of("a.rs", 100.0, 1, 10, 0),
+    file_of("b.rs", 2000.0, 24, 72, 0),
+    file_of("c.rs", 2000.0, 24, 72, 1),
+    file_of("d.rs", 100000.0, 400, 60, 0)
+  ]
+  assert string.starts_with(miv_report.short(files), "miv files:4 avg:")
+  assert string.ends_with(miv_report.short(files), " good:1 mod:1 diff:2")
+}
+
+test "the table has the columns of km's, and no level in its totals" {
+  let rows = string.lines(miv_report.table([file_of("a.rs", 100.0, 1, 10, 10)], 20))
+  assert list.nth(rows, 0) == Some("Maintainability Index")
+  assert list.nth(rows, 2) == Some(" File     Volume Cyclo   LOC  Cmt%   MIwoc      MI  Level")
+  assert list.nth(rows, 4) == Some(" a.rs      100.0     1    10  50.0   109.5   159.2  good")
+  assert list.nth(rows, 6) == Some(" Total (1 files)                     10                 159.2")
+}

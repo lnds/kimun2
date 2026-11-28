@@ -1,0 +1,14 @@
+# A tally of numbers, with comments between the functions.
+
+# The length of a list, counted with an accumulator.
+fn size(xs: [Int], acc: Int) : Int = match xs {
+  [] -> acc
+  [_, ...rest] -> size(rest, acc + 1)
+}
+
+# The largest of a list, or the floor given.
+# An empty list has no largest.
+fn largest(xs: [Int], floor: Int) : Int = match xs {
+  [] -> floor
+  [x, ...rest] -> if x > floor { largest(rest, x) } else { largest(rest, floor) }
+}

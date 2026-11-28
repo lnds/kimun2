@@ -1,0 +1,74 @@
+# `miv`: the Maintainability Index of a file, in verifysoft's variant:
+# the index `mi` scales, unscaled, plus a term that grows with the share
+# of comment lines.
+
+import km2.mi
+import km2.mi.{Inputs}
+
+#[doc("verifysoft's bands of the index.")]
+pub type MivLevel = MivGood | MivModerate | MivDifficult
+
+#[doc("The band a score falls in: good from 85, moderate from 65, difficult below.")]
+pub fn level_of(score: Real) : MivLevel =
+  if score >= 85.0 {
+    MivGood
+  } else if score >= 65.0 {
+    MivModerate
+  } else {
+    MivDifficult
+  }
+
+#[doc("A file's index and what it is computed from: `woc` is the index without comments, `cw` the weight of its comments, `score` their sum.")]
+pub type FileMiv = {
+  path: String,
+  language: String,
+  volume: Real,
+  complexity: Int,
+  loc: Int,
+  comments: Int,
+  comment_percent: Real,
+  woc: Real,
+  cw: Real,
+  score: Real
+}
+
+const RADIANS_PER_DEGREE : Real = 3.141592653589793 / 180.0
+
+#[doc("The comment lines as a percentage of the code and comment lines, 0 when there are neither.")]
+pub fn comment_percent(loc: Int, comments: Int) : Real =
+  if loc + comments == 0 {
+    0.0
+  } else {
+    int_to_real(comments) / int_to_real(loc + comments) * 100.0
+  }
+
+#[doc("`50 sin(sqrt(2.46 radians(percent)))`: what a percentage of comments adds to the index.")]
+pub fn comment_weight(percent: Real) : Real =
+  50.0 * real_sin(real_sqrt(2.46 * (percent * RADIANS_PER_DEGREE)))
+
+#[doc("A file's index from its inputs; none without volume, complexity or code lines.")]
+pub fn index(path: String, language: String, of: Inputs) : Option[FileMiv] =
+  mi.raw(of.volume, of.complexity, of.loc)
+    |> option.map(woc => {
+      let percent = comment_percent(of.loc, of.comments)
+      let cw = comment_weight(percent)
+      FileMiv {
+        path: path,
+        language: language,
+        volume: of.volume,
+        complexity: of.complexity,
+        loc: of.loc,
+        comments: of.comments,
+        comment_percent: percent,
+        woc: woc,
+        cw: cw,
+        score: woc + cw
+      }
+    })
+
+#[doc("A file's index from its read; none when `hal` or `cycom` measures nothing in it.")]
+pub fn analyze(path: String, language: String, r: mi.Read) : Option[FileMiv] =
+  index(path, language, mi.inputs(path, language, r)!)
+
+#[doc("The index of a set of files: the mean of their scores weighted by their code lines, a score below 0 taken as 0; 0 for none.")]
+pub fn weighted(files: [FileMiv]) : Real = mi.weighted_mean(files | (f => (f.score, f.loc)))

@@ -16,11 +16,11 @@ fn label(l: MiLevel) : String = match l {
 
 fn level(f: FileMi) : MiLevel = mi.level_of(f.score)
 
-fn fixed(x: Real) : String = real.to_fixed(x, 1)
+#[doc("A real to one decimal, as the reports of the index print it.")]
+pub fn fixed(x: Real) : String = real.to_fixed(x, 1)
 
-# Padded on the right to `width` characters, as Rust's `{:<width}` pads:
-# by characters, though the column is sized by display width.
-fn left(s: String, width: Int) : String =
+#[doc("Padded on the right to `width` characters, as Rust's `{:<width}` pads: by characters, though the column is sized by display width.")]
+pub fn left(s: String, width: Int) : String =
   s ++ string.repeat(" ", width - list.length(chars(s)))
 
 fn columns(volume: String, complexity: String, loc: String, score: String) : String {
@@ -52,16 +52,26 @@ fn listed(files: [FileMi], shown: Int) : String {
 pub fn table(files: [FileMi], shown: Int) : String =
   if files == [] { "No recognized source files found." } else { listed(files, shown) }
 
+#[doc("What a file's JSON entry opens with in either variant of the index: its path, its language, its volume, its complexity and its code lines.")]
+pub fn measured_fields(
+  path: String,
+  language: String,
+  volume: Real,
+  complexity: Int,
+  loc: Int
+) : [(String, JsonValue)] = [
+  ("path", JStr(path)),
+  ("language", JStr(language)),
+  ("halstead_volume", JReal(volume)),
+  ("cyclomatic_complexity", JNum(complexity)),
+  ("loc", JNum(loc))
+]
+
 fn entry(f: FileMi) : JsonValue =
-  JObj([
-    ("path", JStr(f.path)),
-    ("language", JStr(f.language)),
-    ("halstead_volume", JReal(f.volume)),
-    ("cyclomatic_complexity", JNum(f.complexity)),
-    ("loc", JNum(f.loc)),
-    ("mi_score", JReal(f.score)),
-    ("level", JStr(label(level(f))))
-  ])
+  JObj(
+    measured_fields(f.path, f.language, f.volume, f.complexity, f.loc)
+      ++ [("mi_score", JReal(f.score)), ("level", JStr(label(level(f))))]
+  )
 
 #[doc("The JSON of `km mi`: one entry per file.")]
 pub fn to_json(files: [FileMi]) : String = json.json_encode_pretty(JArr(files | entry), 2)

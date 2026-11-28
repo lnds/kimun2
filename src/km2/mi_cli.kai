@@ -28,10 +28,15 @@ fn read(w: Common, p: Parsed, tokens: [Capture], branches: [Capture]) : mi.Read 
   }
 }
 
-fn of_text(w: Common, repo: Option[git.Repo], p: Parsed) : [FileMi] / Trees =
+fn of_text[r](
+  w: Common,
+  repo: Option[git.Repo],
+  p: Parsed,
+  analyze: (String, String, mi.Read) -> Option[r]
+) : [r] / Trees =
   match Trees.captures_each(p.grammar, mi.QUERIES, p.src) {
     [tokens, branches] ->
-      match mi.analyze(
+      match analyze(
         indent.shown(repo, w.root, p.source.path),
         p.spec.name,
         read(w, p, tokens, branches)
@@ -42,15 +47,38 @@ fn of_text(w: Common, repo: Option[git.Repo], p: Parsed) : [FileMi] / Trees =
     _ -> []
   }
 
+#[doc("What `analyze` makes of each walked file of a language with a grammar, given its shown path, its language and its read: one parse per file, the results in walk order.")]
+pub fn measured[r](
+  w: Common,
+  separate: Bool,
+  analyze: (String, String, mi.Read) -> Option[r]
+) : [r] / File + Env + Process + Stderr + Ffi + Spawn {
+  let repo = ok(git.discover(w.root))
+  tree_walk.measured_each(
+    mi.QUERIES,
+    churn.measured_files(w, separate),
+    p => of_text(w, repo, p, analyze)
+  )
+}
+
 fn ascending(a: Real, b: Real) : Int = if a < b { -1 } else if a > b { 1 } else { 0 }
 
-#[doc("Files by `--sort-by`: mi (the default) lowest first; volume, complexity or loc highest first; ties in walk order.")]
-pub fn sorted(files: [FileMi], by: String) : [FileMi] = match by {
-  "volume" -> files |> list.sort_by((a, b) => ascending(b.volume, a.volume))
-  "complexity" -> files |> list.sort_by((a, b) => b.complexity - a.complexity)
-  "loc" -> files |> list.sort_by((a, b) => b.loc - a.loc)
-  _ -> files |> list.sort_by((a, b) => ascending(a.score, b.score))
+# What `--sort-by` orders a file by, lowest first, given its volume,
+# complexity, code lines and score.
+fn rank(by: String, keys: (Real, Int, Int, Real)) : Real = match (by, keys) {
+  ("volume", (volume, _, _, _)) -> 0.0 - volume
+  ("complexity", (_, complexity, _, _)) -> 0.0 - int_to_real(complexity)
+  ("loc", (_, _, loc, _)) -> 0.0 - int_to_real(loc)
+  (_, (_, _, _, score)) -> score
 }
+
+#[doc("Files by `--sort-by`, each read through `keys` as its volume, complexity, code lines and score: mi (the default) lowest first; volume, complexity or loc highest first; ties in walk order.")]
+pub fn sorted_on[r](files: [r], by: String, keys: (r) -> (Real, Int, Int, Real)) : [r] =
+  files |> list.sort_by((a, b) => ascending(rank(by, keys(a)), rank(by, keys(b))))
+
+#[doc("The files of `mi` by `--sort-by`; see `sorted_on`.")]
+pub fn sorted(files: [FileMi], by: String) : [FileMi] =
+  sorted_on(files, by, f => (f.volume, f.complexity, f.loc, f.score))
 
 fn render(c: cli.Context, format: String, files: [FileMi]) : Result[Unit, String] / Stdout {
   let shown = history_report.shown_count(format, cli.integer(c, "top"), list.length(files))
@@ -67,14 +95,18 @@ fn run_mi(
   c: cli.Context
 ) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn =
   walk_cli.walking(c, (cfg, w) => {
-    let repo = ok(git.discover(w.root))
-    let files = tree_walk.measured_each(
-      mi.QUERIES,
-      churn.measured_files(w, cfg.separate),
-      p => of_text(w, repo, p)
-    )
+    let files = measured(w, cfg.separate, mi.analyze)
     render(c, w.format, sorted(files, cli.text(c, "sort-by") ?? "mi"))
   })
+
+#[doc("A command with what `km mi` and `km miv` both take: the path, the walk options, `--top` and `--sort-by`.")]
+pub fn with_options[e](cmd: cli.Command[e]) : cli.Command[e] =
+  cmd
+    |> walk_cli.with_common
+    |> walk_cli.with_top
+    |> walk_cli.with_sort_by("Sort by metric: mi, volume, complexity, or loc (default: mi)", "mi", [
+      "mi", "volume", "complexity", "loc"
+    ])
 
 #[doc("The `mi` command, with `km mi`'s arguments and options.")]
 pub fn command() : cli.Command[File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn] =
@@ -83,8 +115,4 @@ pub fn command() : cli.Command[File + Env + Process + Stdout + Stderr + Clock + 
     "Compute Maintainability Index per file (Visual Studio variant, 0-100 scale)",
     run_mi
   )
-    |> walk_cli.with_common
-    |> walk_cli.with_top
-    |> walk_cli.with_sort_by("Sort by metric: mi, volume, complexity, or loc (default: mi)", "mi", [
-      "mi", "volume", "complexity", "loc"
-    ])
+    |> with_options
