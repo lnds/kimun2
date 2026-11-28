@@ -3,7 +3,9 @@
 # the quality gates, so a CI log always holds the whole report.
 
 import ahu.cli
+import fs.file
 import math.real
+import path
 import km2.at_ref
 import km2.churn
 import km2.config.{Config}
@@ -16,7 +18,10 @@ import km2.git
 import km2.history_report
 import km2.indent
 import km2.languages
+import km2.selection
+import km2.selection.{Filter}
 import km2.sources.{Source}
+import km2.walk
 import km2.walk_cli
 import km2.walk_cli.{Common}
 
@@ -107,11 +112,33 @@ fn no_increase(w: Common, cfg: Config, s: Settings, git_ref: String, now: Metric
   Unit,
   String
 ] / File + Env + Process + Stderr {
-  let repo = git.discover(w.root)!
-  let tree = at_ref.write(repo, git_ref)!
-  let before = dups_report.percentage(measured(Common { ...w, root: tree.root }, cfg, s.min_lines))
-  at_ref.remove(tree)
-  let after = dups_report.percentage(now)
+  let stops = walk.files(w.root, false, selection.EMPTY).nested
+  if cfg.submodules and stops != [] {
+    Err(NO_SUBMODULES_AT_REF)
+  } else {
+    let file_root = is_file(w.root)
+    let repo = git.discover(if file_root { path.dirname(w.root) } else { w.root })!
+    let tree = at_ref.write(repo, git_ref)!
+    let root = if file_root { path.join(tree.root, path.basename(w.root)) } else { tree.root }
+    let at_ref_side = Common { ...w, root: root, filter: Filter { ...w.filter, left_out: stops } }
+    let before = dups_report.percentage(measured(at_ref_side, cfg, s.min_lines))
+    at_ref.remove(tree)
+    compared(git_ref, before, dups_report.percentage(now))
+  }
+}
+
+#[doc("Why `--fail-on-increase` refuses a tree whose nested repositories `[walk] submodules = true` reads: km reads them at the ref too, which km2 does not yet.")]
+pub const NO_SUBMODULES_AT_REF : String =
+  "--fail-on-increase does not read submodules at a ref yet: run it with [walk] submodules = false"
+
+fn is_file(p: String) : Bool / File = match file.metadata(p) {
+  Ok(m) -> m.is_file
+  Err(_) -> false
+}
+
+# The working tree's and the ref's duplication, compared at the precision
+# km shows them: hundredths of a percent.
+fn compared(git_ref: String, before: Real, after: Real) : Result[Unit, String] =
   if hundredths(after) > hundredths(before) {
     Err(
       "quality gate failed: duplication increased from #{real.to_fixed(before, 2)}% to #{real.to_fixed(after, 2)}% vs #{git_ref}"
@@ -119,7 +146,6 @@ fn no_increase(w: Common, cfg: Config, s: Settings, git_ref: String, now: Metric
   } else {
     Ok(())
   }
-}
 
 fn gates(
   w: Common,

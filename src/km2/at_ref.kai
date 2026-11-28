@@ -23,20 +23,40 @@ fn temporary() : Result[String, String] / File + Env + Process =
     None -> Err("cannot create a temporary directory")
   }
 
-fn untarred(tar: String, tree: String) : Result[Unit, String] / File + Process =
-  match dir.create_dir(tree) {
-    Err(e) -> Err(e)
-    Ok(_) -> match git.run_program("tar", ["-xf", tar, "-C", tree]) {
-      Some(_) -> Ok(())
-      None -> Err("cannot extract #{tar}")
-    }
-  }
+# Runs git in the repository against an index of its own, never the
+# repository's: `os/process` sets no environment, so `env` does.
+fn with_index(repo: git.Repo, index: String, args: [String]) : Option[String] / Process =
+  git.run_program("env", ["GIT_INDEX_FILE=#{index}", "git", "-C", repo.work_tree, ...args])
 
-fn extracted(repo: git.Repo, commit: String, d: String) : Result[Unit, String] / File + Process {
-  let tar = path.join(d, "ref.tar")
-  match git.run(["-C", repo.work_tree, "archive", "--format=tar", "-o", tar, commit]) {
+# Every blob of the commit as it is stored, as km's libgit2 writes them:
+# attributes are read from the empty tree, so no `export-ignore`,
+# `export-subst`, filter or end-of-line conversion applies, and a
+# submodule is written as nothing.
+fn extracted(repo: git.Repo, commit: String, d: String) : Result[Unit, String] / Process {
+  let index = path.join(d, "index")
+  let written = git.run(["-C", repo.work_tree, "hash-object", "-t", "tree", "/dev/null"])
+    |> option.and_then(
+      empty => (with_index(repo, index, ["read-tree", commit])
+        |> option.and_then(
+          read => with_index(
+            repo,
+            index,
+            [
+              "--attr-source=#{string.trim(empty)}",
+              "-c",
+              "core.autocrlf=false",
+              "-c",
+              "core.eol=lf",
+              "checkout-index",
+              "--all",
+              "--prefix=#{path.join(d, "tree")}/"
+            ]
+          )
+        ))
+    )
+  match written {
+    Some(_) -> Ok(())
     None -> Err("cannot write the tree of #{commit}")
-    Some(_) -> untarred(tar, path.join(d, "tree"))
   }
 }
 
