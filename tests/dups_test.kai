@@ -101,6 +101,14 @@ test "the gates fail with exit code 1 after the report, and pass within their li
     == 0
 }
 
+test "a negative count is refused, not taken for a window size or a limit" {
+  let r = quiet(["dups", "--min-lines", "-1", "--format", "terse", "src"])
+  assert r.code == 1
+  assert r.err
+    == ["error: invalid value '-1' for '--min-lines <MIN_LINES>': invalid digit found in string"]
+  assert quiet(["dups", "--max-duplicates", "-1", "--format", "terse", "src"]).code == 1
+}
+
 test "no file is no failure, whatever the gates; a ref that does not resolve is" {
   assert quiet(["dups", "--max-duplicates", "0", "fixtures/empty"]).code == 0
   let bad = quiet(["dups", "--fail-on-increase", "nope", "--format", "terse", "fixtures/dups/same"])
