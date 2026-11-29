@@ -1,0 +1,172 @@
+# The smells of a function, from the captures of a file's `smells`
+# query: how many code lines its body holds and how many parameters it
+# declares. The body is what lies between the line that opens it and the
+# line that closes it. A `body` capture is a block: its first and last
+# lines open and close it. An `open` capture is a token the body follows
+# (`=`): a last line that holds nothing but closing brackets closes it,
+# however deep in the body's expression they sit, and else nothing does
+# and the body runs to the function's last line. Code inside a `scope`
+# belongs to no function around.
+
+import km2.function_walk
+import km2.function_walk.{Counted}
+import km2.lexical.bytes.{byte, one_of}
+import km2.smell.{Smell, SmLongFunction, SmLongParameterList}
+import km2.smells_view.{Line}
+import km2.lines.{Code}
+import km2.syntax.{Capture}
+
+# What a function's captures tell: its parameters, the row that opens
+# its body and the byte where what closes it ends, -1 when none does.
+type Shape = { params: Int, open: Int, closed: Int }
+
+const FRESH : Shape = Shape { params: 0, open: -1, closed: -1 }
+
+# A parameter or a body after the body opened is one of a function
+# nested in it.
+fn step(s: Shape, c: Capture) : Shape = match (c.name, s.open < 0) {
+  ("param", true) -> Shape { ...s, params: s.params + 1 }
+  ("body", true) -> Shape { ...s, open: c.row, closed: c.to }
+  ("open", true) -> Shape { ...s, open: c.row }
+  _ -> s
+}
+
+#[doc("Where a file's rows start and how many code lines come before each: what turns a byte range into a count of code lines.")]
+pub type Rows = { starts: Array[Int], code_before: Array[Int] }
+
+fn starts(texts: [String], at: Int, acc: [Int]) : [Int] = match texts {
+  [] -> list.reverse(acc)
+  [t, ...rest] -> starts(rest, at + string.byte_length(t) + 1, [at, ...acc])
+}
+
+fn code_counts(lines: [Line], n: Int, acc: [Int]) : [Int] = match lines {
+  [] -> list.reverse([n, ...acc])
+  [l, ...rest] -> code_counts(rest, if l.kind == Code { n + 1 } else { n }, [n, ...acc])
+}
+
+#[doc("The rows of a file from the byte lengths of its lines as written (`texts`), the first at `start`, and the kinds of its lines as read.")]
+pub fn rows(texts: [String], start: Int, read: [Line]) : Rows =
+  Rows {
+    starts: array.from(starts(texts, start, [])),
+    code_before: array.from(code_counts(read, 0, []))
+  }
+
+# The last row that starts at or before `byte`, between `lo` and `hi`.
+fn row_between(starts: Array[Int], byte: Int, lo: Int, hi: Int) : Int =
+  if lo >= hi {
+    lo
+  } else {
+    let mid = (lo + hi + 1) / 2
+    if starts[mid] <= byte {
+      row_between(starts, byte, mid, hi)
+    } else {
+      row_between(starts, byte, lo, mid - 1)
+    }
+  }
+
+fn row_of(r: Rows, byte: Int) : Int {
+  let n = array_length(r.starts)
+  if n == 0 { 0 } else { row_between(r.starts, byte, 0, n - 1) }
+}
+
+# The code lines of rows `from` to `to`, both included.
+fn code_in(r: Rows, from: Int, to: Int) : Int {
+  let last = array_length(r.code_before) - 1
+  let a = if from < 0 { 0 } else { from }
+  let b = if to + 1 > last { last } else { to + 1 }
+  if b <= a { 0 } else { r.code_before[b] - r.code_before[a] }
+}
+
+# The scopes inside the function, outermost only, as the rows between
+# their first and last.
+fn scoped(
+  scopes: [Capture],
+  r: Rows,
+  f: Counted[Shape],
+  to: Int,
+  acc: [(Int, Int)]
+) : [(Int, Int)] =
+  match scopes {
+    [] -> acc
+    [s, ...rest] ->
+      if s.from <= f.from or s.to > f.to or s.from < to {
+        scoped(rest, r, f, to, acc)
+      } else {
+        scoped(rest, r, f, s.to, [(s.row + 1, row_of(r, s.to - 1) - 1), ...acc])
+      }
+  }
+
+fn within(a: Int, b: Int, lo: Int, hi: Int) : (Int, Int) =
+  (if a > lo { a } else { lo }, if b < hi { b } else { hi })
+
+const CLOSERS : String = ")]} \t\r"
+
+fn only_closers(src: String, i: Int, to: Int) : Bool =
+  if i >= to {
+    true
+  } else if one_of(CLOSERS, byte(src, i)) {
+    only_closers(src, i + 1, to)
+  } else {
+    false
+  }
+
+# A function whose body follows a token is closed by its last line when
+# that line holds nothing but closing brackets; a last line with code on
+# it is a line of the body. A literal ends in its quote and a comment is
+# no part of a function, so a bracket there is a bracket of the code.
+fn closed_by_brackets(f: Counted[Shape], src: String, r: Rows) : Counted[Shape] {
+  let s = f.counted
+  let last = row_of(r, f.to - 1)
+  let from = if array_length(r.starts) == 0 { 0 } else { r.starts[last] }
+  if s.open >= 0 and s.closed < 0 and last > s.open and only_closers(src, from, f.to) {
+    Counted { ...f, counted: Shape { ...s, closed: f.to } }
+  } else {
+    f
+  }
+}
+
+fn body_lines(f: Counted[Shape], r: Rows, scopes: [Capture]) : Int {
+  let first = (if f.counted.open < 0 { f.line - 1 } else { f.counted.open }) + 1
+  let closed = f.counted.closed
+  let last = if closed < 0 { row_of(r, f.to - 1) } else { row_of(r, closed - 1) - 1 }
+  scoped(scopes, r, f, 0, [])
+    |> list.foldl(code_in(r, first, last), (n, s) => {
+      let (a, b) = within(s.fst, s.snd, first, last)
+      n - code_in(r, a, b)
+    })
+}
+
+fn long_function(f: Counted[Shape], lines: Int, max: Int) : [Smell] =
+  if lines > max {
+    [
+      Smell {
+        kind: SmLongFunction,
+        line: f.line,
+        detail: "function `#{f.name}` has #{lines} lines (max #{max})"
+      }
+    ]
+  } else {
+    []
+  }
+
+fn long_parameters(f: Counted[Shape], max: Int) : [Smell] =
+  if f.counted.params > max {
+    [
+      Smell {
+        kind: SmLongParameterList,
+        line: f.line,
+        detail: "function `#{f.name}` has #{f.counted.params} params (max #{max})"
+      }
+    ]
+  } else {
+    []
+  }
+
+#[doc("The long functions, then the long parameter lists, of the functions in `caps`, which come in source order: a body of more than `max_lines` code lines, more than `max_params` parameters.")]
+pub fn smells(caps: [Capture], src: String, r: Rows, max_lines: Int, max_params: Int) : [Smell] {
+  let (walked, _) = function_walk.walk(caps, src, FRESH, step)
+  let found = walked | (f => closed_by_brackets(f, src, r))
+  let scopes = caps |? (c => c.name == "scope")
+  (found || (f => long_function(f, body_lines(f, r, scopes), max_lines)))
+    ++ (found || (f => long_parameters(f, max_params)))
+}

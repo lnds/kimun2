@@ -6,8 +6,8 @@
 
 import km2.syntax.{Capture}
 
-#[doc("A function read: its name, the line its declaration starts on, and what it counted.")]
-pub type Counted[s] = { name: String, line: Int, counted: s }
+#[doc("A function read: its name, the line its declaration starts on, its byte range, and what it counted.")]
+pub type Counted[s] = { name: String, line: Int, from: Int, to: Int, counted: s }
 
 # The function being read and the byte where it ends.
 type Open[s] = { fun: Counted[s], to: Int }
@@ -59,7 +59,12 @@ fn step[s](
   ("function", None) ->
     Walk {
       ...w,
-      open: Some(Open { fun: Counted { name: "", line: c.row + 1, counted: fresh }, to: c.to })
+      open: Some(
+        Open {
+          fun: Counted { name: "", line: c.row + 1, from: c.from, to: c.to, counted: fresh },
+          to: c.to
+        }
+      )
     }
   ("function", Some(_)) -> w
   ("name", Some(o)) -> Walk { ...w, open: Some(named(o, c, src)) }

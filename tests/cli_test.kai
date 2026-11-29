@@ -51,3 +51,26 @@ test "a command that fails is reported as km reports it: `error:` and exit code 
       "error: --format github and --format codeclimate are only supported by cycom, cogcom, smells, impact, docs refs and infra smells"
     ]
 }
+
+test "smells: a count of zero is a value, and --files excludes --since-ref" {
+  let r = quiet(["smells", "--top", "0", "--max-lines", "0", "--max-params", "0", "fixtures/empty"])
+  assert r.code == 0
+  assert r.out == ["No code smells found."]
+  assert quiet(["smells", "--files", "a.rs", "--since-ref", "HEAD"]).code == cli.USAGE_ERROR
+}
+
+test "smells: --since-ref takes one commit, and a path that is a file" {
+  let tree = quiet(["smells", "--since-ref", "HEAD^{tree}"])
+  assert tree.code == 1
+  assert tree.out == []
+  assert quiet(["smells", "--since-ref", "HEAD^!"]).code == 1
+  assert quiet(["smells", "--since-ref", "HEAD..HEAD"]).code == 1
+  assert quiet(["smells", "--since-ref", "--output=x"]).code == 1
+  assert quiet(["smells", "--since-ref", "^HEAD"]).code == 1
+  assert quiet(["smells", "--since-ref", "HEAD^{object}"]).code == 1
+  assert quiet(["smells", "--since-ref", ":/."]).code == 0
+  assert quiet(["smells", "--since-ref", "HEAD^{/.}"]).code == 0
+  let file = quiet(["smells", "--since-ref", "HEAD", "README.md"])
+  assert file.code == 0
+  assert file.out == ["No recognized source files in the provided list."]
+}

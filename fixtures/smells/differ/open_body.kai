@@ -1,0 +1,17 @@
+# A body after `=` whose last line holds code ends with that line: km
+# takes it for a closing brace, whether it ends in a name or in a
+# closing bracket.
+fn chained(xs: [Int]) : Int =
+  xs
+    |> list.length
+    |> double
+
+fn taken(xs: [Int]) : [Int] =
+  xs
+    |> list.reverse
+    |> list.take(2)
+
+fn single(x: Int) : Int =
+  double(x)
+
+fn double(x: Int) : Int = x + x

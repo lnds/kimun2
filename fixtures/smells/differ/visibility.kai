@@ -1,0 +1,9 @@
+# km takes the parentheses of `pub(pkg)` for the parameter list when the
+# list spans lines, and counts no parameter.
+pub(pkg) fn restricted(
+  a: Int,
+  b: Int,
+  c: Int,
+  d: Int,
+  e: Int
+) : Int = a + b + c + d + e

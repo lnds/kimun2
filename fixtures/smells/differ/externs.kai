@@ -1,0 +1,15 @@
+# An `extern` without a body declares a foreign function: km reads one
+# over several lines as a function, and counts the one-line functions
+# after it in it.
+extern "C"("int_to_radix") pub fn to_radix(
+  n: Int,
+  radix: Int
+) : String / Ffi
+
+pub fn joined(a: String, b: String) : String = a ++ b
+
+fn same(o: Option[Int]) : Option[Int] = o
+
+fn last(x: Int) : Int {
+  x
+}

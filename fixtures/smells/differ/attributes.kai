@@ -1,0 +1,4 @@
+# An attribute is code: km reads `#[` as the start of a comment on a code
+# line, and hides the rest of it.
+#[retry(3, 250)]
+fn guarded(x: Int) : Int = x

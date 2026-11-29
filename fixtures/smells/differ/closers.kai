@@ -1,0 +1,22 @@
+# A body after `=` closed by a parenthesis or a bracket at the indentation
+# of its declaration: km ends the body before the closing line and still
+# takes a closing line off, one line short.
+type Box = Box([Int])
+
+fn pair(a: Int, b: Int) : Int = a + b
+
+fn call() : Int = pair(
+  10,
+  20
+)
+
+fn reversed() : [Int] = list.reverse([
+  10,
+  20,
+  30
+])
+
+fn boxed() : Box = Box([
+  10,
+  20
+])

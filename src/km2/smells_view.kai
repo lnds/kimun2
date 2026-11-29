@@ -1,0 +1,140 @@
+# The lines of a file as the smells read them: a code line without its
+# comments and the text of its literals, which the tree tells from code;
+# a comment line as written. A line that holds nothing but the inside of
+# a literal or a comment is no code.
+
+import km2.lines.{LineKind, Blank, Comment, Code}
+import km2.syntax.{Capture}
+
+#[doc("A line as read: its text and its kind.")]
+pub type Line = { text: String, kind: LineKind }
+
+# A byte range that is no code, and whether it is a literal.
+type Mask = { from: Int, to: Int, literal: Bool }
+
+fn by_start(a: Mask, b: Mask) : Int = a.from - b.from
+
+# The masks in source order, without those inside another (a string in
+# code a string interpolates).
+fn flat(sorted: [Mask], to: Int, acc: [Mask]) : [Mask] = match sorted {
+  [] -> list.reverse(acc)
+  [m, ...rest] -> if m.from < to { flat(rest, to, acc) } else { flat(rest, m.to, [m, ...acc]) }
+}
+
+fn masks(caps: [Capture]) : [Mask] {
+  let found = caps
+    || (c => match c.name {
+      "literal" -> [Mask { from: c.from, to: c.to, literal: true }]
+      "comment" -> [Mask { from: c.from, to: c.to, literal: false }]
+      _ -> []
+    })
+  flat(list.sort_by(found, by_start), 0, [])
+}
+
+fn spaces(n: Int) : String = string.repeat(" ", n)
+
+# What is left of the part of a literal a line holds: its quotes where it
+# opens, around spaces when it closes on the line, and spaces after it.
+fn literal_text(src: String, m: Mask, from: Int, to: Int) : String {
+  let n = to - from
+  let quote = if string.slice(src, m.from, 1) == "'" { "'" } else { "\"" }
+  if m.from < from {
+    spaces(n)
+  } else if n < 2 {
+    quote
+  } else if m.to <= to {
+    quote ++ spaces(n - 2) ++ quote
+  } else {
+    quote ++ quote ++ spaces(n - 2)
+  }
+}
+
+# What a code line reads so far: its pieces, last first, whether code is
+# left on it, and whether a literal opens on it.
+type Read = { pieces: [String], code: Bool, literal: Bool }
+
+fn kept(r: Read, src: String, from: Int, to: Int) : Read =
+  if to <= from {
+    r
+  } else {
+    let piece = string.slice(src, from, to - from)
+    Read { ...r, pieces: [piece, ...r.pieces], code: r.code or (not string.is_blank(piece)) }
+  }
+
+fn masked(r: Read, src: String, m: Mask, from: Int, to: Int) : Read =
+  if m.literal {
+    Read {
+      ...r,
+      pieces: [literal_text(src, m, from, to), ...r.pieces],
+      literal: r.literal or m.from >= from
+    }
+  } else {
+    Read { ...r, pieces: [spaces(to - from), ...r.pieces] }
+  }
+
+# Reads the line from `at` to `end` against the masks that reach it.
+fn read(src: String, at: Int, end: Int, ms: [Mask], r: Read) : Read = match ms {
+  [m, ...rest] if m.from < end -> {
+    let from = if m.from > at { m.from } else { at }
+    let to = if m.to < end { m.to } else { end }
+    read(src, to, end, rest, masked(kept(r, src, at, from), src, m, from, to))
+  }
+  _ -> kept(r, src, at, end)
+}
+
+# Whether the line lies inside a literal that opened before it and goes
+# on after it.
+fn inside(ms: [Mask], at: Int, end: Int) : Bool = match ms {
+  [m, ..._] -> m.literal and m.from < at and m.to > end
+  [] -> false
+}
+
+fn code_line(src: String, at: Int, end: Int, ms: [Mask]) : Line {
+  let r = read(src, at, end, ms, Read { pieces: [], code: false, literal: false })
+  if r.code or r.literal {
+    Line { text: string.trim_right(string.join(list.reverse(r.pieces), "")), kind: Code }
+  } else {
+    Line { text: "", kind: Blank }
+  }
+}
+
+fn line_of(src: String, text: String, kind: LineKind, at: Int, ms: [Mask]) : Line {
+  let end = at + string.byte_length(text)
+  if inside(ms, at, end) {
+    Line { text: "", kind: Blank }
+  } else {
+    match kind {
+      Code -> code_line(src, at, end, ms)
+      Comment -> Line { text: text, kind: Comment }
+      Blank -> Line { text: "", kind: Blank }
+    }
+  }
+}
+
+fn past(ms: [Mask], at: Int) : [Mask] = match ms {
+  [m, ...rest] if m.to <= at -> past(rest, at)
+  _ -> ms
+}
+
+fn each(
+  src: String,
+  texts: [String],
+  kinds: [LineKind],
+  at: Int,
+  ms: [Mask],
+  acc: [Line]
+) : [Line] = match (texts, kinds) {
+  ([text, ...ts], [kind, ...ks]) -> {
+    let reach = past(ms, at)
+    let next = at + string.byte_length(text) + 1
+    each(src, ts, ks, next, reach, [line_of(src, text, kind, at, reach), ...acc])
+  }
+  _ -> list.reverse(acc)
+}
+
+#[doc("The byte where the lines of `src` start: past its byte order mark.")]
+pub fn text_start(src: String) : Int = if string.starts_with(src, "\u{FEFF}") { 3 } else { 0 }
+
+#[doc("The lines of `src`, split into `texts` with their `kinds`, as the smells read them, given the `literal` and `comment` captures of its tree.")]
+pub fn of(src: String, texts: [String], kinds: [LineKind], caps: [Capture]) : [Line] =
+  each(src, texts, kinds, text_start(src), masks(caps), [])

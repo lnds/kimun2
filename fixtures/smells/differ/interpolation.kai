@@ -1,0 +1,20 @@
+# Code a string interpolates may hold a string: km reads the number in
+# one as code and, when the inner string interpolates too, takes its
+# quote for the end of the outer string, hides the rest of the line and,
+# when braces are left open by it, counts the functions after it in the
+# one that holds it.
+fn label(x: Int) : String = "#{x}"
+
+fn quoted(x: Int) : String = "#{label(x)} #{string.trim("2.5")}"
+
+fn nested(x: Int) : Int = string.byte_length("a #{label(x)} #{"b #{x} c"} d") + 77
+
+fn tagged(x: Int, tag: String) : Unit / Stdout {
+  if x > 0 { Stdout.print("  #{if tag == "" { "" } else { "#{tag}: " }}#{x}") }
+}
+
+fn after_it(a: Int, b: Int, c: Int, d: Int, e: Int) : Int = a + b + c + d + e
+
+fn last(x: Int) : Int {
+  x
+}

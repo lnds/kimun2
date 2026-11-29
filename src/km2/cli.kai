@@ -11,6 +11,7 @@ import km2.indent
 import km2.loc_cli
 import km2.mi_cli
 import km2.miv_cli
+import km2.smells_cli
 import km2.tc
 
 #[doc("Exit code of a usage error, as km (clap) uses it.")]
@@ -31,6 +32,7 @@ pub fn application() : cli.App[File + Env + Process + Stdout + Stderr + Clock + 
     |> cli.add_command(hal_cli.command())
     |> cli.add_command(mi_cli.command())
     |> cli.add_command(miv_cli.command())
+    |> cli.add_command(smells_cli.command())
     |> cli.add_command(churn.command())
     |> cli.add_command(age.command())
     |> cli.add_command(authors.command())

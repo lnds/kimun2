@@ -1,0 +1,10 @@
+# An `extern` function with a body is a function kaikai exports; one
+# without a body declares a foreign function.
+extern "C" fn exported(a: Int, b: Int, c: Int, d: Int, e: Int) : Int = a + b + c + d + e + 77
+
+extern "C" fn long_export(a: Int) : Int {
+  let x = a
+  x + 88
+}
+
+extern "C" fn cos(x: Real) : Real / Ffi

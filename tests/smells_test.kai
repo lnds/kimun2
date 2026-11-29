@@ -1,0 +1,333 @@
+import fs.file
+import km2.indent
+import km2.languages
+import km2.rust_tests
+import km2.smell
+import km2.smell.{Smell, FileSmells}
+import km2.smells
+import km2.smells.{Limits}
+import km2.smells_cli
+import km2.smells_report
+import km2.syntax
+import km2.syntax.{Trees}
+
+const DIR : String = "fixtures/smells"
+
+const NONE : Limits = Limits { max_lines: 0, max_params: 0 }
+
+fn analyzed(name: String, grammar: String, limits: Limits) : [Smell] / File + Ffi = match (
+  file.read("#{DIR}/#{name}"),
+  languages.by_name(name)
+) {
+  (Ok(src), Some(spec)) -> {
+    let (texts, kinds) = indent.classified(spec, src, true)
+    let read = smells.Read {
+      src: src,
+      texts: texts,
+      kinds: kinds,
+      excluded: if spec.name == "Rust" { rust_tests.test_blocks(src) } else { [] },
+      caps: syntax.with_trees([(grammar, "smells")], () => Trees.captures(grammar, "smells", src))
+    }
+    match smells.analyze(name, spec.name, read, limits) {
+      Some(f) -> f.smells
+      None -> []
+    }
+  }
+  _ -> []
+}
+
+# A file's smells as line, kind and detail, with every function reported.
+fn all(name: String, grammar: String) : [(Int, String, String)] / File + Ffi =
+  analyzed(name, grammar, NONE) | (s => (s.line, smell.json_name(s.kind), s.detail))
+
+fn lines_of(name: String, grammar: String, kind: String) : [Int] / File + Ffi =
+  analyzed(name, grammar, smells.DEFAULT_LIMITS) |? (s => smell.json_name(s.kind) == kind) | .line
+
+fn long(name: String, lines: Int) : String = "function `#{name}` has #{lines} lines (max 0)"
+
+fn params(name: String, n: Int) : String = "function `#{name}` has #{n} params (max 0)"
+
+const MAGIC : String = "magic number in code"
+
+# What km and km2 read alike.
+
+test "rust: magic numbers but declarations, keys, trivial values and literal text" {
+  assert lines_of("same/smells.rs", "rust", "magic_number") == [23, 38, 51, 56, 58]
+}
+
+test "rust: debt markers as whole words, BUG in upper case only" {
+  assert lines_of("same/smells.rs", "rust", "todo_debt") == [18, 44, 47, 48, 49]
+}
+
+test "rust: commented-out code but documentation, tests left out" {
+  assert lines_of("same/smells.rs", "rust", "commented_out_code") == [45]
+  assert lines_of("same/smells.rs", "rust", "long_parameter_list") == [32, 37]
+}
+
+test "rust: a nested function counts in the one that holds it" {
+  let found = analyzed("same/smells.rs", "rust", Limits { max_lines: 3, max_params: 4 })
+    |? (s => smell.json_name(s.kind) == "long_function")
+    | (s => (s.line, s.detail))
+  assert found
+    == [
+      (19, "function `long` has 9 lines (max 3)"),
+      (51, "function `table` has 7 lines (max 3)"),
+      (61, "function `outer` has 4 lines (max 3)")
+    ]
+}
+
+test "elixir: each clause is a function, a quoted one on its own" {
+  assert lines_of("same/smells.ex", "elixir", "long_parameter_list") == [21, 50]
+  assert lines_of("same/smells.ex", "elixir", "magic_number") == [6, 12, 13, 21, 32, 40, 42, 43]
+  assert lines_of("same/smells.ex", "elixir", "commented_out_code") == [36]
+}
+
+test "kaikai: a body after `=`, a string's text is no code" {
+  assert lines_of("same/smells.kai", "kaikai", "long_parameter_list") == [20]
+  assert lines_of("same/smells.kai", "kaikai", "magic_number") == [11, 12, 23, 29, 37, 38]
+  assert lines_of("same/smells.kai", "kaikai", "todo_debt") == [8, 32]
+}
+
+# Where km2 reads the tree and km the text, and they part.
+
+test "a signature over several lines is no body" {
+  assert all("differ/signatures.rs", "rust")
+    == [
+      (2, "long_function", long("spread", 3)),
+      (2, "long_parameter_list", params("spread", 2)),
+      (11, "long_function", long("bounded", 2)),
+      (11, "long_parameter_list", params("bounded", 1))
+    ]
+  assert all("differ/signatures.kai", "kaikai")
+    == [(2, "long_function", long("spread", 3)), (2, "long_parameter_list", params("spread", 2))]
+  assert all("differ/signatures.ex", "elixir")
+    == [(3, "long_function", long("spread", 3)), (3, "long_parameter_list", params("spread", 2))]
+}
+
+test "kaikai: a last line with code is a line of the body, whatever it ends in" {
+  assert all("differ/open_body.kai", "kaikai")
+    == [
+      (4, "long_function", long("chained", 3)),
+      (4, "long_parameter_list", params("chained", 1)),
+      (9, "long_function", long("taken", 3)),
+      (9, "long_parameter_list", params("taken", 1)),
+      (14, "long_function", long("single", 1)),
+      (14, "long_parameter_list", params("single", 1)),
+      (17, "long_parameter_list", params("double", 1))
+    ]
+}
+
+test "kaikai: a bracket that ends a body after `=` closes it, at the declaration's indentation too" {
+  let found = all("differ/closers.kai", "kaikai") |? (s => s.snd != "magic_number")
+  assert found
+    == [
+      (6, "long_parameter_list", params("pair", 2)),
+      (8, "long_function", long("call", 2)),
+      (13, "long_function", long("reversed", 3)),
+      (19, "long_function", long("boxed", 2))
+    ]
+}
+
+test "kaikai: the closing bracket may sit at any depth of the body's expression" {
+  let found = all("same/closers.kai", "kaikai") |? (s => s.snd == "long_function")
+  assert found
+    == [
+      (5, "long_function", long("thunk", 2)),
+      (10, "long_function", long("branch", 3)),
+      (16, "long_function", long("piped", 2)),
+      (21, "long_function", long("folded", 4))
+    ]
+}
+
+test "rust: the braces of a pattern among the parameters are no body" {
+  assert all("differ/patterns.rs", "rust")
+    == [(3, "long_function", long("area", 5)), (3, "long_parameter_list", params("area", 1))]
+}
+
+test "a parameter list after a restricted visibility is counted" {
+  assert all("differ/visibility.rs", "rust")
+    == [
+      (3, "long_function", long("restricted", 1)),
+      (3, "long_parameter_list", params("restricted", 5))
+    ]
+  assert all("differ/visibility.kai", "kaikai")
+    == [(3, "long_parameter_list", params("restricted", 5))]
+}
+
+test "elixir: a function declared without parentheses has no parameter" {
+  assert all("differ/no_parens.ex", "elixir") == [(4, "long_function", long("change", 1))]
+}
+
+test "elixir: a name keeps its `?` or `!`" {
+  assert all("differ/names.ex", "elixir")
+    == [
+      (3, "long_parameter_list", params("valid?", 5)),
+      (5, "long_parameter_list", params("fetch!", 5))
+    ]
+}
+
+test "rust: a function written in a macro_rules body is no function of the file" {
+  assert all("differ/macros.rs", "rust") == []
+}
+
+test "elixir: a sigil's text is a literal, and the functions after it are read" {
+  assert all("differ/sigils.ex", "elixir")
+    == [
+      (5, "long_function", long("heading", 1)),
+      (5, "long_parameter_list", params("heading", 1)),
+      (9, "long_parameter_list", params("padded", 1)),
+      (9, "magic_number", MAGIC),
+      (11, "long_function", long("quoted", 1)),
+      (11, "long_parameter_list", params("quoted", 1)),
+      (15, "long_function", long("after_quote", 1)),
+      (15, "long_parameter_list", params("after_quote", 5)),
+      (16, "magic_number", MAGIC)
+    ]
+}
+
+test "elixir: a character is no number, and `?#` opens no comment" {
+  assert all("differ/chars.ex", "elixir")
+    == [
+      (4, "long_parameter_list", params("digit?", 1)),
+      (6, "long_parameter_list", params("octal", 1)),
+      (8, "long_parameter_list", params("hash", 1)),
+      (8, "magic_number", MAGIC)
+    ]
+}
+
+test "a string interpolated inside a string ends nothing, and its text is no code" {
+  assert all("differ/interpolation.ex", "elixir")
+    == [
+      (6, "long_parameter_list", params("quoted", 1)),
+      (8, "long_parameter_list", params("nested", 1)),
+      (8, "magic_number", MAGIC),
+      (10, "long_parameter_list", params("after_it", 5))
+    ]
+  assert all("differ/interpolation.kai", "kaikai")
+    == [
+      (6, "long_parameter_list", params("label", 1)),
+      (8, "long_parameter_list", params("quoted", 1)),
+      (10, "long_parameter_list", params("nested", 1)),
+      (10, "magic_number", MAGIC),
+      (12, "long_function", long("tagged", 1)),
+      (12, "long_parameter_list", params("tagged", 2)),
+      (16, "long_parameter_list", params("after_it", 5)),
+      (18, "long_function", long("last", 1)),
+      (18, "long_parameter_list", params("last", 1))
+    ]
+}
+
+test "kaikai: type parameters come between a name and its parameters" {
+  assert all("differ/type_params.kai", "kaikai")
+    == [
+      (4, "long_parameter_list", params("pick", 3)),
+      (6, "long_parameter_list", params("take", 3))
+    ]
+}
+
+test "kaikai: an extern without a body is no function, and those after it are read" {
+  assert all("differ/externs.kai", "kaikai")
+    == [
+      (9, "long_parameter_list", params("joined", 2)),
+      (11, "long_parameter_list", params("same", 1)),
+      (13, "long_function", long("last", 1)),
+      (13, "long_parameter_list", params("last", 1))
+    ]
+}
+
+test "kaikai: an extern function with a body is a function, one without is none" {
+  assert all("same/externs.kai", "kaikai")
+    == [
+      (3, "long_parameter_list", params("exported", 5)),
+      (3, "magic_number", MAGIC),
+      (5, "long_function", long("long_export", 2)),
+      (5, "long_parameter_list", params("long_export", 1)),
+      (7, "magic_number", MAGIC)
+    ]
+}
+
+test "rust: the quote of a lifetime hides nothing" {
+  assert all("differ/lifetimes.rs", "rust")
+    == [
+      (4, "long_parameter_list", params("tick", 1)),
+      (4, "magic_number", MAGIC),
+      (6, "long_function", long("kinds", 1)),
+      (6, "magic_number", MAGIC)
+    ]
+}
+
+test "kaikai: an attribute is code" {
+  assert all("differ/attributes.kai", "kaikai")
+    == [(3, "magic_number", MAGIC), (4, "long_parameter_list", params("guarded", 1))]
+}
+
+# Reports.
+
+fn file(path: String, kinds: [smell.SmellKind]) : FileSmells =
+  FileSmells {
+    path: path,
+    language: "Rust",
+    smells: list.enumerate(kinds) | (p => Smell { kind: p.snd, line: p.fst + 1, detail: "d" })
+  }
+
+const TWO : [FileSmells] = [
+  FileSmells {
+    path: "a.rs",
+    language: "Rust",
+    smells: [
+      Smell { kind: smell.SmMagicNumber, line: 1, detail: "d" },
+      Smell { kind: smell.SmTodoDebt, line: 2, detail: "d" }
+    ]
+  },
+  FileSmells {
+    path: "long/b.rs",
+    language: "Rust",
+    smells: [Smell { kind: smell.SmLongFunction, line: 7, detail: "d" }]
+  }
+]
+
+test "the table has a column per kind and totals over every file" {
+  assert string.lines(smells_report.table(TWO, 1))
+    == [
+      "Code Smells",
+      string.repeat("─", 55),
+      " File  Total  magic  long  param  todo  comm",
+      string.repeat("─", 55),
+      " a.rs      2      1     0      0     1     0",
+      string.repeat("─", 55),
+      " Total (2 files, 1 shown)      3      1     1      0     1     0"
+    ]
+  assert smells_report.table([], 20) == "No code smells found."
+}
+
+test "the summaries total the smells, and no file is an empty list" {
+  assert smells_report.short(TWO) == "smells files:2 total:3"
+  assert smells_report.terse(TWO) == "3"
+  assert smells_report.to_json([]) == "[]"
+  assert smells_report.codeclimate([]) == "[]"
+  assert smells_report.github([]) == ""
+}
+
+test "an annotation names the file, the line and the kind" {
+  assert string.lines(smells_report.github(TWO))
+    == [
+      "::warning file=a.rs,line=1,title=Magic Number::d",
+      "::warning file=a.rs,line=2,title=TODO/FIXME Debt::d",
+      "::warning file=long/b.rs,line=7,title=Long Function::d"
+    ]
+}
+
+test "files sort by their number of smells, ties in the order given" {
+  let files = [
+    file("one.rs", [smell.SmTodoDebt]),
+    file("two.rs", [smell.SmTodoDebt, smell.SmTodoDebt]),
+    file("other.rs", [smell.SmMagicNumber])
+  ]
+  assert (smells_cli.sorted(files) | .path) == ["two.rs", "one.rs", "other.rs"]
+}
+
+test "the files changed since a ref are read whatever their names hold" {
+  assert smells_cli.listed_paths("a.rs\x00quo\"ted.rs\x00sp ace.rs\x00li\nne.rs\x00")
+    == ["a.rs", "quo\"ted.rs", "sp ace.rs", "li\nne.rs"]
+  assert smells_cli.listed_paths("") == []
+}

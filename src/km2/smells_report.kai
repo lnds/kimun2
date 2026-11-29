@@ -1,0 +1,98 @@
+# The outputs of `km smells`: the table of files with a column per kind,
+# JSON, the one-line summaries and the CI annotations.
+
+import encoding.json
+import encoding.json_bind.{JsonValue, JArr, JObj, JStr, JNum}
+import text
+import km2.ci_report
+import km2.file_table
+import km2.history_report
+import km2.smell
+import km2.smell.{Smell, FileSmells, SmellKind}
+
+fn count(smells: [Smell], k: SmellKind) : Int =
+  smells |> list.foldl(0, (n, s) => if s.kind == k { n + 1 } else { n })
+
+# How many smells of each kind, in the order of the columns.
+fn kind_counts(smells: [Smell]) : [Int] = smell.COLUMNS | (k => count(smells, k))
+
+fn total(files: [FileSmells]) : Int = files |> list.foldl(0, (n, f) => n + list.length(f.smells))
+
+fn width(n: Int) : Int = string.byte_length("#{n}")
+
+fn at_least(n: Int, least: Int) : Int = if n > least { n } else { least }
+
+fn pad(s: String, width: Int) : String = s ++ string.repeat(" ", width - text.display_width(s))
+
+fn cells(values: [String], widths: [Int]) : String =
+  list.zip(values, widths)
+    | (p => "  #{history_report.right(p.fst, p.snd)}")
+    |> string.join("")
+
+fn numbers(values: [Int], widths: [Int]) : String = cells(values | (n => "#{n}"), widths)
+
+#[doc("The table of files: the first `shown`, totals over all.")]
+pub fn table(files: [FileSmells], shown: Int) : String =
+  if files == [] {
+    "No code smells found."
+  } else {
+    let rows = list.take(files, shown)
+    let w = file_table.widest(rows | .path, 4)
+    let all = files || .smells
+    let totals = [list.length(all), ...kind_counts(all)]
+    let labels = ["Total", ...smell.COLUMNS | smell.short_label]
+    let widths = list.zip(labels, totals) | (p => at_least(width(p.snd), string.byte_length(p.fst)))
+    let header = " #{pad("File", w)}#{cells(labels, widths)}"
+    file_table.framed(
+      "Code Smells",
+      at_least(string.byte_length(header), 55),
+      header,
+      rows
+        | (f => " #{pad(f.path, w)}#{numbers([list.length(f.smells), ...kind_counts(f.smells)], widths)}"),
+      "#{pad(file_table.total_label(list.length(files), shown), w + 1)}#{numbers(totals, widths)}"
+    )
+  }
+
+fn smell_entry(s: Smell) : JsonValue =
+  JObj([
+    ("kind", JStr(smell.json_name(s.kind))),
+    ("line", JNum(s.line)),
+    ("detail", JStr(s.detail))
+  ])
+
+fn entry(f: FileSmells) : JsonValue =
+  JObj([
+    ("path", JStr(f.path)),
+    ("language", JStr(f.language)),
+    ("smells", JArr(f.smells | smell_entry)),
+    ("total", JNum(list.length(f.smells)))
+  ])
+
+#[doc("The JSON report: one entry per file.")]
+pub fn to_json(files: [FileSmells]) : String = json.json_encode_pretty(JArr(files | entry), 2)
+
+#[doc("The one-line summary of `--format short`.")]
+pub fn short(files: [FileSmells]) : String =
+  "smells files:#{list.length(files)} total:#{total(files)}"
+
+#[doc("The total of `--format terse`.")]
+pub fn terse(files: [FileSmells]) : String = "#{total(files)}"
+
+#[doc("The GitHub annotations of `--format github`: one `::warning` per smell; nothing when there is none.")]
+pub fn github(files: [FileSmells]) : String =
+  files
+    || (f => (f.smells
+      | (s => "::warning file=#{f.path},line=#{s.line},title=#{smell.title(s.kind)}::#{s.detail}")))
+    |> string.join("\n")
+
+fn issue(path: String, s: Smell) : JsonValue =
+  JObj([
+    ("description", JStr(s.detail)),
+    ("fingerprint", JStr(ci_report.fingerprint("#{path}:#{s.line}:#{smell.title(s.kind)}"))),
+    ("location", JObj([("lines", JObj([("begin", JNum(s.line))])), ("path", JStr(path))])),
+    ("severity", JStr("minor"))
+  ])
+
+#[doc("The CodeClimate report of `--format codeclimate`: one minor issue per smell, keys in the order km writes them.")]
+pub fn codeclimate(files: [FileSmells]) : String =
+  json.json_encode_pretty(JArr(files || (f => (f.smells | (s => issue(f.path, s))))), 2)
