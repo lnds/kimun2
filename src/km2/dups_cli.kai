@@ -112,12 +112,12 @@ fn no_increase(w: Common, cfg: Config, s: Settings, git_ref: String, now: Metric
   Unit,
   String
 ] / File + Env + Process + Stderr {
+  let file_root = is_file(w.root)
+  let repo = git.discover(if file_root { parent(w.root) } else { w.root })!
   let stops = walk.files(w.root, false, selection.EMPTY).nested
   if cfg.submodules and stops != [] {
     Err(NO_SUBMODULES_AT_REF)
   } else {
-    let file_root = is_file(w.root)
-    let repo = git.discover(if file_root { path.dirname(w.root) } else { w.root })!
     let tree = at_ref.write(repo, git_ref)!
     let root = if file_root { path.join(tree.root, path.basename(w.root)) } else { tree.root }
     let at_ref_side = Common { ...w, root: root, filter: Filter { ...w.filter, left_out: stops } }
@@ -127,13 +127,19 @@ fn no_increase(w: Common, cfg: Config, s: Settings, git_ref: String, now: Metric
   }
 }
 
-#[doc("Why `--fail-on-increase` refuses a tree whose nested repositories `[walk] submodules = true` reads: km reads them at the ref too, which km2 does not yet.")]
+#[doc("Why `--fail-on-increase` refuses to run when `[walk] submodules = true` and the working tree holds a nested repository or the ref records a submodule under the path analyzed: km reads each submodule at the ref, which km2 does not yet.")]
 pub const NO_SUBMODULES_AT_REF : String =
   "--fail-on-increase does not read submodules at a ref yet: run it with [walk] submodules = false"
 
 fn is_file(p: String) : Bool / File = match file.metadata(p) {
   Ok(m) -> m.is_file
   Err(_) -> false
+}
+
+# The directory of a path; `.` for a bare file name.
+fn parent(p: String) : String = match path.dirname(p) {
+  "" -> "."
+  d -> d
 }
 
 # The working tree's and the ref's duplication, compared at the precision

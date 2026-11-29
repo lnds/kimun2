@@ -90,9 +90,10 @@ compare "$r" dups --format short .
 compare "$r" dups --fail-on-increase HEAD --format terse .
 compare "$r" loc --list-excluded .
 
-# A PATH that is a file.
+# A PATH that is a file, with a directory or a bare name.
 compare "$TMP/export-ignore" dups --fail-on-increase HEAD --format terse lib/a.rs
 compare "$TMP/export-ignore" dups --fail-on-increase HEAD~1 --format terse lib/c.rs
+compare "$TMP/export-ignore/lib" dups --fail-on-increase HEAD --format terse a.rs
 
 # [walk] submodules = true reads nested repositories in the working tree.
 r=$TMP/submodule
