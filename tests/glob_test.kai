@@ -1,4 +1,4 @@
-import km2.glob
+import ahu.glob
 
 fn m(pattern: String, path: String) : Bool = match glob.compile(pattern, false) {
   Ok(g) -> glob.matches(g, path)
