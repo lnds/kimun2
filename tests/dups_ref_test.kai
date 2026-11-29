@@ -121,3 +121,21 @@ test "a PATH that is a file is measured at the ref from its directory" {
   assert gate(path.join(root, "lib/a.rs"), "HEAD").code == 0
   removed(root)
 }
+
+test "a smudge filter configured outside the tree never runs on the ref" {
+  let root = scratch()
+  repository(root)
+  commit(root)
+  put(root, "lib/c.rs", BLOCK)
+  commit(root)
+  let ran = path.join(root, "ran")
+  let a = path.join(root, "lib/a.rs")
+  git_in(root, ["config", "filter.dup.smudge", "cat > /dev/null; touch '#{ran}'; cat '#{a}'"])
+  put(root, ".git/info/attributes", "*.rs filter=dup\n")
+  let r = gate(root, "HEAD~1")
+  assert r.code == 1
+  assert r.err
+    == ["error: quality gate failed: duplication increased from 0.00% to 41.18% vs HEAD~1"]
+  assert not file.exists(ran)
+  removed(root)
+}
