@@ -14,6 +14,7 @@ Requires the latest release of kaikai and of `km` (`make toolchain` prints the v
 make build   # ./km2
 make test
 make ci      # format, lint, build, tests, quality gate with km and km2, differential tests against km
+make diff-km-slow  # differential tests too slow for ci: `authors .` on this repository, vendored parsers included
 make corpus  # the language corpus: fetch and compare with km (network, several GB)
 ```
 

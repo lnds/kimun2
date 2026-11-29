@@ -14,6 +14,7 @@ Requiere la última versión publicada de kaikai y de `km` (`make toolchain` mue
 make build   # ./km2
 make test
 make ci      # formato, lint, compilación, tests, control de calidad con km y km2, tests diferenciales contra km
+make diff-km-slow  # pruebas diferenciales demasiado lentas para ci: `authors .` sobre este repositorio, con los parsers vendorizados
 make corpus  # el corpus de lenguajes: lo descarga y lo compara con km (red, varios GB)
 ```
 
