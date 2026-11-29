@@ -4,6 +4,57 @@ Measured with `bench/compare.sh`: median wall time of 10 runs after 2 warm-ups, 
 
 Machine: Apple M3 Max, 16 cores. km 0.49.0. km2 0.1.0, single-threaded. Inputs: `kimun/src` at `ebba255` (Rust, 416 files, 2.7 MB), the kaikai 0.196.3 stdlib (96 files), and kaikai 0.196.3 `stdlib`, `examples`, `tests` and `stage2` (6,255 files, 5,847 distinct, intentional syntax errors included).
 
+## `smells` over tree-sitter, Rust, Elixir and Kaikai, on kaikai 0.201.5 (out of budget on time and on memory)
+
+`bench/compare.sh` (median of 10 warm runs, peak RSS from `/usr/bin/time -l`), `km smells --include-ext rs`, `ex` or `kai` and the same for km2, on a machine under load (load average 4.0 to 5.1). km 0.53.0; km2 built with kaikai 0.201.5. Inputs as for `miv` below, except the kaikai stdlib, at `0990eea3e`, and km2's own `src` with this command in it: `lnds/kimun` at `8bb7886` (`src`), `rust-lang/cargo` at `9b87fe4` (`src`), `phoenixframework/phoenix` at `37d3421` (`lib`), `plausible/analytics` at `e83d0ba` (`lib`).
+
+| Input | km time | km RSS | km2 time | km2 RSS | time | RSS |
+|---|---|---|---|---|---|---|
+| `kimun/src` | 195 ms | 13.4 MB | 325 ms | 20.5 MB | 1.66× | 1.53× |
+| `cargo/src` | 360 ms | 15.2 MB | 551 ms | 22.9 MB | 1.53× | 1.51× |
+| `phoenix/lib` | 68 ms | 12.5 MB | 164 ms | 23.5 MB | 2.43× | 1.88× |
+| `plausible/lib` | 240 ms | 13.1 MB | 465 ms | 23.7 MB | 1.94× | 1.81× |
+| kaikai stdlib | 71 ms | 12.7 MB | 140 ms | 17.5 MB | 1.97× | 1.38× |
+| km2 `src` | 46 ms | 11.8 MB | 94 ms | 15.1 MB | 2.03× | 1.28× |
+
+Time is over budget on every input. Memory is over budget on `kimun/src` (1.53×), `cargo/src` (1.51×), `phoenix/lib` (1.88×) and `plausible/lib` (1.81×), and within it on the two Kaikai inputs.
+
+### Time
+
+km2 pays for two readings of each file that km makes in one lexical pass: the tree, for the functions, their parameters and what is a literal or a comment, and the classification of lines, for which lines are code and which are comments. In one session of an earlier, less loaded run (`km smells` at 144 ms on `kimun/src`), on `kimun/src` and `plausible/lib`:
+
+| km2 command | `kimun/src` | `plausible/lib` | What it reads |
+|---|---|---|---|
+| `loc` | 77 ms | 66 ms | lines, counted in place |
+| `indent` | 140 ms | 142 ms | lines, the kind of each kept in a list |
+| `cycom` | 162 ms | 210 ms | one parse, one query |
+| `smells` | 236 ms | 336 ms | one parse, one query, the kind of each line, the rules |
+| `km smells` | 144 ms | 178 ms | |
+
+`cycom` alone, the parse and one query, is 1.13× and 1.18× `km smells`; the kinds of the lines, which `indent`, `mi` and `miv` read the same way, cost some 65 ms over `loc`'s count on either input. What is `smells`' own (the lines without their literals and comments, magic numbers, debt markers, commented-out code) is about 35 ms on `kimun/src`. The budget is not reachable by the rules alone: it needs the kinds of the lines to cost what `loc`'s count does, or the parse to cost less.
+
+Two changes brought the first version down, with the same smells on kimun, cargo, bevy, hexpm, plausible and the kaikai sources:
+
+- The search for a magic number called three functions per byte of every code line; it now skips to the next digit and reads a literal from there. `kimun/src` went from 359 ms to 237 ms.
+- The body of a function was captured by its delimiters (`(do_block "do" @open "end" @close)`). On the Elixir grammar the two anonymous tokens made the pattern cost 34 ms on `plausible/lib`; capturing the block (`(do_block) @body`) and reading its first and last rows costs 7 ms. Folding the function, its parameters and its block into one pattern with quantified captures was slower than three patterns (382 ms against 346 ms).
+
+### Memory
+
+The excess comes with parsing, and `cycom` already has it. Peak RSS in MB, the best of three runs of each command on the same input:
+
+| Input | `km smells` | km2 `smells` | km2 `cycom` | km2 `indent` | km2 `loc` |
+|---|---|---|---|---|---|
+| `kimun/src` | 13.4 | 20.3 | 18.9 | 9.6 | 8.3 |
+| `cargo/src` | 14.5 | 23.0 | 20.4 | 10.2 | 8.6 |
+| `phoenix/lib` | 12.4 | 23.4 | 21.1 | 8.5 | 7.8 |
+| `plausible/lib` | 12.8 | 23.5 | 23.7 | 9.3 | 8.1 |
+| kaikai stdlib | 12.7 | 17.3 | 16.5 | 8.5 | 7.6 |
+| km2 `src` | 11.8 | 14.9 | 14.2 | 7.6 | 7.0 |
+
+A command that reads lines only stays under km: `loc` and `indent` take 7 to 10 MB, where `km smells` takes 12 to 15. A command that parses takes 7 to 16 MB more than `loc`, whatever it then computes: `cycom`, one parse and one query, is already 1.41× `km smells` on `kimun/src` and `cargo/src` and 1.7× to 1.85× on the Elixir inputs. `smells` adds 0.7 to 2.6 MB to `cycom` (nothing on `plausible/lib`): its captures, which hold every literal and comment of a file besides its functions, and the lines of one file as read. On `cargo/src` that addition, 2.6 MB, is what takes it from 1.41× to 1.59× in this table (23.0 MB against 14.5); the run of the first table, where `km smells` took 15.2 MB and km2 22.9, gives 1.51×. On Elixir the parse alone is out of budget, as recorded for `cycom`, `hal`, `mi`, `miv` and `cogcom` below.
+
+So the memory budget is the parse's to meet, as the time budget is. Which part of a parse holds the memory (the tree, the shim's copy of it or the captures handed to kaikai) was not measured here. `smells`' own share would be smaller if the literals and comments were masked in the shim instead of being handed to kaikai as captures; that is a change to the FFI boundary and was not made here.
+
 ## `dups`, lexical, on kaikai 0.201.3 (out of budget on time for Reference-LAPACK and fujitsu, on memory for fujitsu)
 
 `bench/compare.sh <dir> dups --format json -- dups --format json` (median of 10 warm runs, peak RSS from `/usr/bin/time -l`), load average 3.8. km 0.53.0. Inputs: `lnds/kimun` at `8bb7886` (`src`), the kaikai stdlib at `0990eea3e`, km2's own `src`, and from the corpus `Automattic/wp-calypso` at `1c910322`, `python/cpython` at `22691a3` and `Reference-LAPACK/lapack`.
