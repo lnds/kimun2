@@ -8,7 +8,7 @@ Estado: `loc`, `indent`, `dups`, `churn`, `age`, `authors` y `tc` están portado
 
 ## Compilación
 
-Requiere kaikai 0.201.3 (`.kaikai-version`), `km` y `jq` para el control de calidad, y `git` para `loc --by-author`, `dups --fail-on-increase`, `churn`, `age`, `authors` y `smells --since-ref`.
+Requiere la última versión publicada de kaikai y de `km` (`make toolchain` muestra las versiones que encuentra), `jq` para el control de calidad, y `git` para `loc --by-author`, `dups --fail-on-increase`, `churn`, `age`, `authors` y `smells --since-ref`.
 
 ```sh
 make build   # ./km2
