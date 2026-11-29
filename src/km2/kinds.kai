@@ -2,8 +2,8 @@
 # language and path, as km tells them.
 
 import fs.file
-import km2.glob
-import km2.glob.{Glob}
+import ahu.glob
+import ahu.glob.{Glob}
 
 #[doc("What a file is for, in km's order.")]
 pub type Kind = KCode | KDocs | KInfra | KData

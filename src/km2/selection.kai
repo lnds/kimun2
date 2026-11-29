@@ -2,8 +2,8 @@
 # conventions, and the user's exclusions by extension, directory and glob,
 # as km applies them.
 
-import km2.glob
-import km2.glob.{Glob}
+import ahu.glob
+import ahu.glob.{Glob}
 
 const TEST_DIRS : [String] = ["tests", "test", "__tests__", "spec"]
 

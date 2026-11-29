@@ -5,8 +5,8 @@ import ahu.cli
 import path
 import km2.config
 import km2.config.{Config}
-import km2.glob
-import km2.glob.{Glob}
+import ahu.glob
+import ahu.glob.{Glob}
 import km2.kinds
 import km2.kinds.{Kind, Selection, Declared, KCode, KDocs, KInfra, KData}
 import km2.rust_tests
