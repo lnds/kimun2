@@ -18,5 +18,5 @@ age .
 authors --format short ../kimun
 authors --since 1m ../kimun
 authors --include-tests --format json ../minerva
-authors .
+authors --exclude-dir vendor .
 churn --list-excluded ../kimun/src

@@ -5,7 +5,7 @@ KAI ?= kai
 KM  ?= km
 KM2 := ./km2
 
-.PHONY: build test fmt fmt-check lint toolchain gate-km gate-km2 gate diff-km corpus ci
+.PHONY: build test fmt fmt-check lint toolchain gate-km gate-km2 gate diff-km diff-km-slow corpus ci
 
 # km2 builds with the latest kaikai and is compared with the latest km:
 # both must be installed, and the versions found are printed, not required.
@@ -48,6 +48,12 @@ diff-km: build
 	@cat tests/diff/*.args | bash tools/diff-matrix.sh $(KM2)
 	@bash tools/diff-km.sh --km2 $(KM2) --files fixtures/lang && echo "SAME  loc per file, fixtures/lang"
 	@bash tools/diff-refs.sh $(KM2)
+
+# The differential cases too slow for ci (tests/diff/slow/*.args):
+# `authors .` blames every file of this repository, the vendored parsers
+# included.
+diff-km-slow: build
+	@cat tests/diff/slow/*.args | bash tools/diff-matrix.sh $(KM2)
 
 # The language corpus (tests/corpus/repos.tsv): real repositories, two per
 # language, fetched once and compared with km. Not part of ci: it needs
