@@ -1,0 +1,275 @@
+# The `smells` command: reads the code files of a walk, or those listed
+# with `--files`, or those changed since `--since-ref`, parses each once
+# for the `smells` query, and reports their smells as km does.
+
+import ahu.cli
+import fs.dir
+import fs.file
+import path
+import km2.churn
+import km2.config.{Config}
+import km2.content
+import km2.content.{CText, CBinary}
+import km2.cycom_cli
+import km2.git
+import km2.history_report
+import km2.indent
+import km2.kinds.{KCode}
+import km2.languages
+import km2.smell.{FileSmells}
+import km2.smells
+import km2.smells.{Limits}
+import km2.smells_report
+import km2.sources.{Source}
+import km2.syntax.{Trees}
+import km2.tree_walk
+import km2.tree_walk.{Parsed}
+import km2.walk_cli
+import km2.walk_cli.{Common}
+
+const QUERY : String = "smells"
+
+fn of_text(w: Common, limits: Limits, shown: String, p: Parsed) : [FileSmells] / Trees {
+  let caps = Trees.captures(p.grammar, QUERY, p.src)
+  let (texts, kinds) = indent.classified(p.spec, p.src, w.exclude_tests)
+  let read = smells.Read {
+    src: p.src,
+    texts: texts,
+    kinds: kinds,
+    excluded: cycom_cli.tests_left_out(w, p),
+    caps: caps
+  }
+  match smells.analyze(shown, p.spec.name, read, limits) {
+    Some(f) -> [f]
+    None -> []
+  }
+}
+
+# The command line's limit, else `.kimun.toml`'s, else km's default.
+fn limits(c: cli.Context, cfg: Config) : Limits =
+  Limits {
+    max_lines: cli.integer(c, "max-lines") ?? cfg.smells_max_lines ?? smells.DEFAULT_LIMITS.max_lines,
+    max_params: cli.integer(c, "max-params") ?? cfg.smells_max_params ?? smells.DEFAULT_LIMITS.max_params
+  }
+
+#[doc("Files by their number of smells, most first, ties in the order given.")]
+pub fn sorted(files: [FileSmells]) : [FileSmells] =
+  files |> list.sort_by((a, b) => list.length(b.smells) - list.length(a.smells))
+
+fn printed(s: String) : Unit / Stdout = if s == "" { () } else { Stdout.print(s) }
+
+fn render(c: cli.Context, format: String, files: [FileSmells]) : Unit / Stdout {
+  let shown = history_report.shown_count(format, cli.integer(c, "top"), list.length(files))
+  match format {
+    "json" -> Stdout.print(smells_report.to_json(list.take(files, shown)))
+    "short" -> Stdout.print(smells_report.short(files))
+    "terse" -> Stdout.print(smells_report.terse(files))
+    "github" -> printed(smells_report.github(files))
+    "codeclimate" -> Stdout.print(smells_report.codeclimate(files))
+    "gitlab" -> Stdout.print(smells_report.codeclimate(files))
+    _ -> Stdout.print(smells_report.table(files, shown))
+  }
+}
+
+fn walked(
+  c: cli.Context,
+  cfg: Config,
+  w: Common
+) : Unit / File + Env + Process + Stdout + Stderr + Ffi + Spawn {
+  let repo = ok(git.discover(w.root))
+  let held = limits(c, cfg)
+  let files = tree_walk.measured(
+    QUERY,
+    churn.measured_files(w, cfg.separate),
+    p => of_text(w, held, cycom_cli.shown(w, repo, p), p)
+  )
+  render(c, w.format, sorted(files))
+}
+
+# The text of a listed file: none for a binary one, and none with km's
+# warning for one that cannot be read. A generated file is read, as any
+# file asked for by name.
+fn listed_text(p: String) : Option[String] / File + Stderr = match content.read(p) {
+  Err(e) -> {
+    Stderr.eprint("warning: #{e}")
+    None
+  }
+  Ok(CBinary(_)) -> None
+  Ok(CText(src)) -> Some(src)
+}
+
+# The segments of a path without `.`, each `..` taking the one before it.
+fn resolved(segments: [String], acc: [String]) : [String] = match (segments, acc) {
+  ([], _) -> list.reverse(acc)
+  (["", ...rest], _) -> resolved(rest, acc)
+  ([".", ...rest], _) -> resolved(rest, acc)
+  (["..", ...rest], [_, ...above]) -> resolved(rest, above)
+  ([s, ...rest], _) -> resolved(rest, [s, ...acc])
+}
+
+fn absolute(cwd: String, p: String) : String {
+  let full = if path.is_absolute(p) { p } else { path.join(cwd, p) }
+  "/" ++ string.join(resolved(string.split(full, "/"), []), "/")
+}
+
+# A listed file as the reports show it: from `base` when it lies below
+# it, else as given.
+fn shown_from(base: String, cwd: String, p: String) : String =
+  string.drop_prefix(absolute(cwd, p), "#{base}/") ?? string.drop_prefix(p, "./") ?? p
+
+fn sources(paths: [String]) : [Source] =
+  paths
+    || (p => match languages.by_name(p) {
+      Some(spec) -> [Source { path: p, spec: spec, kind: KCode }]
+      None -> []
+    })
+
+# The smells of the files listed, those of a known language; `base` is
+# where their paths are shown from.
+fn of_listed(
+  c: cli.Context,
+  cfg: Config,
+  w: Common,
+  base: String,
+  paths: [String]
+) : Unit / File + Stdout + Stderr + Ffi + Spawn {
+  let cwd = ok(dir.current()) ?? "."
+  let held = limits(c, cfg)
+  let files = tree_walk.measured_texts(
+    [QUERY],
+    sources(paths),
+    listed_text,
+    p => of_text(w, held, shown_from(base, cwd, p.source.path), p)
+  )
+  if files == [] and w.format != "json" {
+    Stdout.print("No recognized source files in the provided list.")
+  } else {
+    render(c, w.format, sorted(files))
+  }
+}
+
+fn unresolved(since: String) : String =
+  "cannot resolve ref '#{since}': revspec '#{since}' not found; class=Reference (4); code=NotFound (-3)"
+
+fn not_a_commit(since: String, id: String) : String =
+  "'#{since}' is not a commit: the git_object of id '#{id}' can not be successfully peeled into a commit (git_object_t=1).; class=Object (11); code=InvalidSpec (-12)"
+
+fn rev_parse(repo: git.Repo, spec: String) : Option[String] / Process =
+  git.run(["-C", repo.work_tree, "rev-parse", "--verify", "--quiet", spec])
+    |> option.map(string.trim)
+
+# What km's reader of revisions does not take and git's does: an
+# exclusion (`^HEAD`), an option (`-x`, which git would read as one) and
+# the `^{object}` peel.
+fn unread(since: String) : Bool =
+  string.starts_with(since, "-")
+    or string.starts_with(since, "^")
+    or string.contains(since, "^{object}")
+
+# A ref names one commit, or a tag of one: a range, a tree or a file's
+# blob is refused, as km refuses it. The ref is resolved to an id first,
+# so that what is asked of the id never changes what the ref means
+# (`:/text` searches for a message, to its end).
+fn commit_of(repo: git.Repo, since: String) : Result[String, String] / Process =
+  if unread(since) {
+    Err(unresolved(since))
+  } else {
+    match rev_parse(repo, since) {
+      None -> Err(unresolved(since))
+      Some(id) -> match rev_parse(repo, "#{id}^{commit}") {
+        None -> Err(not_a_commit(since, id))
+        Some(commit) -> Ok(commit)
+      }
+    }
+  }
+
+#[doc("The paths of a `git diff --name-only -z` listing: each ends in a NUL, whatever its name holds.")]
+pub fn listed_paths(out: String) : [String] = string.split(out, "\x00") |? (p => p != "")
+
+# The files added or modified between a ref and HEAD, in the repository's
+# order.
+fn changed_since(repo: git.Repo, since: String) : Result[[String], String] / Process {
+  let commit = commit_of(repo, since)!
+  let diff =
+    ["diff", "--no-renames", "--name-only", "--diff-filter=AM", "-z", commit, "HEAD", "--"]
+  match git.run(["-C", repo.work_tree, ...diff]) {
+    None -> Err(unresolved(since))
+    Some(out) -> Ok(listed_paths(out) | (l => path.join(repo.work_tree, l)))
+  }
+}
+
+fn is_dir(p: String) : Bool / File = match dir.list_entries(p) {
+  Ok(_) -> true
+  Err(_) -> false
+}
+
+# The repository holding the analyzed path, which may be a file.
+fn repository(root: String) : Result[git.Repo, String] / File + Process =
+  if file.exists(root) and (not is_dir(root)) {
+    let parent = path.dirname(root)
+    git.discover(if parent == "" { "." } else { parent })
+  } else {
+    git.discover(root)
+  }
+
+# Where the paths of listed files are shown from: the root of the
+# repository holding the analyzed path, else that path.
+fn base_of(w: Common) : String / File + Process = match repository(w.root) {
+  Ok(repo) -> repo.work_tree
+  Err(_) -> {
+    let cwd = ok(dir.current()) ?? "."
+    if w.root == "." { cwd } else { absolute(cwd, w.root) }
+  }
+}
+
+fn smells_of(
+  c: cli.Context,
+  cfg: Config,
+  w: Common
+) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Ffi + Spawn =
+  match (cli.text(c, "since-ref"), cli.texts(c, "files")) {
+    (Some(since), _) -> {
+      let repo = repository(w.root) |> result.map_err(e => "not a git repository: #{e}")
+      let changed = changed_since(repo!, since)!
+      Ok(of_listed(c, cfg, w, base_of(w), changed))
+    }
+    (None, []) -> Ok(walked(c, cfg, w))
+    (None, paths) -> Ok(of_listed(c, cfg, w, base_of(w), paths))
+  }
+
+fn run_smells(
+  c: cli.Context
+) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn =
+  walk_cli.walking(c, (cfg, w) => smells_of(c, cfg, w))
+
+#[doc("The `smells` command, with `km smells`'s arguments and options.")]
+pub fn command() : cli.Command[File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn] =
+  cli.command("smells", "Detect common code smells per file", run_smells)
+    |> walk_cli.with_common
+    |> walk_cli.with_top
+    |> cli.with_option(
+      cli.integer_option(
+        "max-lines",
+        "Maximum function length before flagging (default: 50, overridable via .kimun.toml)"
+      )
+        |> cli.value_name("MAX_LINES")
+    )
+    |> cli.with_option(
+      cli.integer_option(
+        "max-params",
+        "Maximum parameter count before flagging (default: 4, overridable via .kimun.toml)"
+      )
+        |> cli.value_name("MAX_PARAMS")
+    )
+    |> cli.with_option(
+      cli.text_list_option("files", "Analyze only these specific files (repeatable)")
+        |> cli.value_name("FILE")
+        |> cli.conflicts_with("since-ref")
+    )
+    |> cli.with_option(
+      cli.text_option(
+        "since-ref",
+        "Analyze only files changed since this git ref (e.g. origin/main, HEAD~1)"
+      )
+        |> cli.value_name("REF")
+    )

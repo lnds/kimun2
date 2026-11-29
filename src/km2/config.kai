@@ -25,7 +25,9 @@ pub type Config = {
   dups_min_lines: Option[Int],
   dups_max_duplicates: Option[Int],
   dups_max_dup_ratio: Option[Real],
-  submodules: Bool
+  submodules: Bool,
+  smells_max_lines: Option[Int],
+  smells_max_params: Option[Int]
 }
 
 #[doc("The configuration of a project without `.kimun.toml`.")]
@@ -42,7 +44,9 @@ pub const DEFAULT : Config = Config {
   dups_min_lines: None,
   dups_max_duplicates: None,
   dups_max_dup_ratio: None,
-  submodules: false
+  submodules: false,
+  smells_max_lines: None,
+  smells_max_params: None
 }
 
 type Table = [Pair[String, TomlValue]]
@@ -162,7 +166,9 @@ fn of_table(root: Table) : Config =
     dups_min_lines: count(root, "dups", "min_lines"),
     dups_max_duplicates: count(root, "dups", "max_duplicates"),
     dups_max_dup_ratio: real_value(root, "dups", "max_dup_ratio"),
-    submodules: flag(root, "walk", "submodules")
+    submodules: flag(root, "walk", "submodules"),
+    smells_max_lines: count(root, "smells", "max_lines"),
+    smells_max_params: count(root, "smells", "max_params")
   }
 
 #[doc("Reads a configuration's text: `None` when it is not TOML or a value has the wrong type.")]

@@ -1,0 +1,42 @@
+smells fixtures/smells/same
+smells --format json fixtures/smells/same
+smells --format short fixtures/smells/same
+smells --format terse fixtures/smells/same
+smells --format github fixtures/smells/same
+smells --format codeclimate fixtures/smells/same
+smells --format gitlab fixtures/smells/same
+smells --max-lines 3 fixtures/smells/same
+smells --max-lines 3 --format json fixtures/smells/same
+smells --max-lines 0 --format json fixtures/smells/same
+smells --max-params 2 --format json fixtures/smells/same
+smells --max-params 0 --format github fixtures/smells/same
+smells --max-lines 0 --max-params 0 --format short fixtures/smells/same
+smells --top 1 fixtures/smells/same
+smells --top 0 fixtures/smells/same
+smells --top 2 --format json fixtures/smells/same
+smells --top 0 --format json fixtures/smells/same
+smells --top 1 --format codeclimate fixtures/smells/same
+smells --include-tests --format json fixtures/smells/same
+smells --include-ext rs fixtures/smells/same
+smells --exclude-ext rs --format short fixtures/smells/same
+smells --list-excluded fixtures/smells/same
+smells --files fixtures/smells/same/smells.rs
+smells --files fixtures/smells/same/smells.ex --files fixtures/smells/same/smells.kai --format json
+smells --files ./fixtures/smells/same/smells.rs --max-lines 3 --format github
+smells --files fixtures/smells/same/smells.rs --include-tests --format short
+smells --files fixtures/smells/same/missing.rs
+smells --files README.md
+smells --files README.md --format json
+smells --files README.md --format terse
+smells fixtures/empty
+smells --format json fixtures/empty
+smells --format short fixtures/empty
+smells --format terse fixtures/empty
+smells --format github fixtures/empty
+smells --format codeclimate fixtures/empty
+smells --since-ref HEAD
+smells --since-ref HEAD --format json
+smells --max-lines 0 --max-params 0 --format json fixtures/cogcom/same
+smells --since-ref HEAD README.md
+smells --since-ref HEAD --format json src/km2/cli.kai
+smells --max-lines 0 --format json fixtures/smells/same/closers.kai

@@ -1,0 +1,50 @@
+# Reading the text of a line for the smells: whole words and bytes.
+
+import km2.lexical.bytes.{byte, at}
+
+#[doc("Whether a byte is an ASCII digit.")]
+pub fn is_digit(b: Int) : Bool = b >= 48 and b <= 57
+
+fn word_at(s: String, i: Int, word: String, in_word: (Int) -> Bool) : Bool =
+  at(s, i, word)
+    and (not in_word(byte(s, i - 1)))
+    and (not in_word(byte(s, i + string.byte_length(word))))
+
+fn found_from(s: String, i: Int, last: Int, word: String, in_word: (Int) -> Bool) : Bool =
+  if i > last {
+    false
+  } else if word_at(s, i, word, in_word) {
+    true
+  } else {
+    found_from(s, i + 1, last, word, in_word)
+  }
+
+#[doc("Whether `word` is in `s` with no byte of a word, as `in_word` tells one, on either side.")]
+pub fn contains_word(s: String, word: String, in_word: (Int) -> Bool) : Bool =
+  found_from(s, 0, string.byte_length(s) - string.byte_length(word), word, in_word)
+
+fn every_from(s: String, i: Int, n: Int, holds: (Int) -> Bool) : Bool =
+  if i >= n {
+    true
+  } else if holds(byte(s, i)) {
+    every_from(s, i + 1, n, holds)
+  } else {
+    false
+  }
+
+#[doc("Whether `holds` is true of every byte of `s`.")]
+pub fn every(s: String, holds: (Int) -> Bool) : Bool =
+  every_from(s, 0, string.byte_length(s), holds)
+
+fn summed_from(s: String, i: Int, n: Int, weigh: (Int) -> Int, acc: Int) : Int =
+  if i >= n { acc } else { summed_from(s, i + 1, n, weigh, acc + weigh(byte(s, i))) }
+
+#[doc("The sum of what `weigh` gives each of the first `n` bytes of `s`.")]
+pub fn summed(s: String, n: Int, weigh: (Int) -> Int) : Int = summed_from(s, 0, n, weigh, 0)
+
+#[doc("1 for `(`, -1 for `)`, 0 otherwise: what a byte adds to the depth of parentheses.")]
+pub fn paren(b: Int) : Int = match b {
+  40 -> 1
+  41 -> -1
+  _ -> 0
+}

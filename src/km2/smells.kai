@@ -1,0 +1,56 @@
+# `smells`: the code smells of a file. Its functions, their parameters
+# and the extent of their bodies come from the captures of its `smells`
+# query, which also tell literals and comments from code; debt markers,
+# magic numbers and commented-out code are read line by line, as km
+# reads them.
+
+import km2.cycom
+import km2.lines.{LineKind}
+import km2.smell.{Smell, FileSmells}
+import km2.smells_comments
+import km2.smells_functions
+import km2.smells_magic
+import km2.smells_view
+import km2.syntax.{Capture}
+
+#[doc("The limits a function is held to: the code lines of its body and its parameters.")]
+pub type Limits = { max_lines: Int, max_params: Int }
+
+#[doc("km's limits when neither the command line nor `.kimun.toml` gives one.")]
+pub const DEFAULT_LIMITS : Limits = Limits { max_lines: 50, max_params: 4 }
+
+#[doc("What is read of a file: its text, its lines as written and their kinds, the line ranges left out (tests), and the captures of its `smells` query.")]
+pub type Read = {
+  src: String,
+  texts: [String],
+  kinds: [LineKind],
+  excluded: [(Int, Int)],
+  caps: [Capture]
+}
+
+#[doc("A file's smells in line order, those of functions first on a line; none when it has no smell.")]
+pub fn analyze(path: String, language: String, r: Read, limits: Limits) : Option[FileSmells] {
+  let view = smells_view.of(r.src, r.texts, r.kinds, r.caps)
+  let rows = smells_functions.rows(r.texts, smells_view.text_start(r.src), view)
+  let found = smells_functions.smells(
+    cycom.kept(r.caps, r.excluded),
+    r.src,
+    rows,
+    limits.max_lines,
+    limits.max_params
+  )
+    ++ smells_comments.todo_debt(view)
+    ++ smells_magic.smells(view)
+    ++ smells_comments.commented_out(view)
+  if found == [] {
+    None
+  } else {
+    Some(
+      FileSmells {
+        path: path,
+        language: language,
+        smells: list.sort_by(found, (a, b) => a.line - b.line)
+      }
+    )
+  }
+}

@@ -1,0 +1,26 @@
+# A body after `=` that ends in a closing bracket: the bracket's line
+# closes the function, however deep in the expression it sits.
+fn pick(f: () -> Int) : () -> Int = f
+
+fn thunk() : () -> Int = pick(() => {
+  let x = 10
+  x + 20
+})
+
+fn branch(c: Bool) : Int = if c {
+  10
+} else {
+  20
+}
+
+fn piped(xs: [Int]) : [Int] = xs
+  |> list.take(
+    10
+  )
+
+fn folded(xs: [Int]) : Int =
+  xs
+    |> list.foldl(
+      0,
+      (a, b) => a + b
+    )

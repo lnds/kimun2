@@ -22,3 +22,10 @@ test "unknown sections and keys are ignored; a real accepts an integer" {
 test "text that is not TOML is no configuration" {
   assert config.parse("[exclude\n") == None
 }
+
+test "the limits of smells are read, each on its own" {
+  let c = config.parse("[smells]\nmax_lines = 30\n") ?? config.DEFAULT
+  assert c.smells_max_lines == Some(30)
+  assert c.smells_max_params == None
+  assert config.DEFAULT.smells_max_lines == None
+}

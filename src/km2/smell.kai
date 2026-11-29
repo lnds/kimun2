@@ -1,0 +1,47 @@
+# A code smell as `km smells` reports it: its kind, the line it is on and
+# what it says.
+
+#[doc("The kinds of smell, as km names them.")]
+pub type SmellKind
+  = SmLongFunction
+  | SmLongParameterList
+  | SmTodoDebt
+  | SmMagicNumber
+  | SmCommentedOutCode
+
+#[doc("A smell found: its kind, its line from 1, and its detail.")]
+pub type Smell = { kind: SmellKind, line: Int, detail: String }
+
+#[doc("The smells of a file, in line order.")]
+pub type FileSmells = { path: String, language: String, smells: [Smell] }
+
+#[doc("The kinds in the order of the table's columns.")]
+pub const COLUMNS : [SmellKind] =
+  [SmMagicNumber, SmLongFunction, SmLongParameterList, SmTodoDebt, SmCommentedOutCode]
+
+#[doc("A kind as JSON names it.")]
+pub fn json_name(k: SmellKind) : String = match k {
+  SmLongFunction -> "long_function"
+  SmLongParameterList -> "long_parameter_list"
+  SmTodoDebt -> "todo_debt"
+  SmMagicNumber -> "magic_number"
+  SmCommentedOutCode -> "commented_out_code"
+}
+
+#[doc("A kind as the title of a CI annotation.")]
+pub fn title(k: SmellKind) : String = match k {
+  SmLongFunction -> "Long Function"
+  SmLongParameterList -> "Long Parameter List"
+  SmTodoDebt -> "TODO/FIXME Debt"
+  SmMagicNumber -> "Magic Number"
+  SmCommentedOutCode -> "Commented-Out Code"
+}
+
+#[doc("A kind as the header of its column.")]
+pub fn short_label(k: SmellKind) : String = match k {
+  SmLongFunction -> "long"
+  SmLongParameterList -> "param"
+  SmTodoDebt -> "todo"
+  SmMagicNumber -> "magic"
+  SmCommentedOutCode -> "comm"
+}

@@ -1,0 +1,6 @@
+# Type parameters in brackets come between a name and its parameters: km
+# looks for the list right after the name, and takes the parentheses of
+# `pub(pkg)` or of a call to a function of the same name instead.
+pub(pkg) fn pick[t](a: t, b: t, first: Bool) : t = if first { a } else { b }
+
+fn take[t](xs: [t], n: Int, from: Int) : [t] = list.take(list.drop(xs, from), n)

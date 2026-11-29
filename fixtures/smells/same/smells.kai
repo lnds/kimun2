@@ -1,0 +1,48 @@
+# Every smell, written where km and km2 read it alike.
+
+const LIMIT : Int = 4096
+
+#[doc("Documentation is no code: 42 here is text.")]
+pub fn short(a: Int) : Int = a + 1
+
+# TODO: split this function
+pub fn long(input: String) : Int {
+  let total = string.byte_length(input)
+  if total > 80 {
+    total * 3
+  } else {
+    # a plain comment
+    let text = "not 99 here #{total + 77}"
+    total + string.byte_length(text)
+  }
+}
+
+fn wide(a: Int, b: (Int, Int), c: [Option[Int]], d: String, e: String) : Int = a + list.length(c)
+
+fn matched(x: Int) : Int = match x {
+  3 -> 30
+  _ -> 0
+}
+
+fn cases(n: Int) : Int {
+  case 0 -> 0
+  case _ -> 500
+}
+
+# fixme later
+# let old = compute(1, 2);
+# if old > 3 { old } else { 0 };
+fn table() : [Int] {
+  let offsets = [16, 32, 64]
+  wait(250)
+  [list.length(offsets), scale(-8), 0 + 1 + 2 - 1]
+}
+
+fn wait(ms: Int) : Unit = ignore(ms)
+
+fn scale(x: Int) : Int = x
+
+fn text() : String = """
+  a block of 1000 words
+  if (x) { return 99; }
+  """

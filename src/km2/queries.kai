@@ -122,6 +122,48 @@ pub fn source(grammar: String, name: String) : String = match (grammar, name) {
     ; A sigil is a literal, as a string is: its delimiters are no operators.
     (sigil ["~" "/" "|" "(" ")" "[" "]" "{" "}" "<" ">"] @skip)
     """
+  ("elixir", "smells") ->
+    """
+    ; Code smells: each clause of a `def` is a function, with its name, each
+    ; of its parameters, and its `do` block as its body, when it has one;
+    ; and what is no code on a code line, a literal or a comment.
+    ((call
+      target: (identifier) @_def
+      (arguments
+        [(call target: (identifier) @name)
+         (identifier) @name
+         (binary_operator left: [(call target: (identifier) @name) (identifier) @name])])) @function
+      (#any-of? @_def "def" "defp" "defmacro" "defmacrop"))
+    
+    ((call
+      target: (identifier) @_def
+      (arguments
+        [(call target: (identifier) (arguments (_) @param))
+         (binary_operator left: (call target: (identifier) (arguments (_) @param)))]))
+      (#any-of? @_def "def" "defp" "defmacro" "defmacrop"))
+    
+    ((call
+      target: (identifier) @_def
+      (do_block) @body)
+      (#any-of? @_def "def" "defp" "defmacro" "defmacrop"))
+    
+    ; A `quote` is code for the caller to compile: it counts in no function
+    ; around it, and each `def` inside it is a function of its own.
+    ((call target: (identifier) @_quote) @scope
+      (#eq? @_quote "quote"))
+    
+    [(string) (charlist) (sigil) (char)] @literal
+    
+    ; A quoted atom (`:"411"`) is a literal, with what it interpolates, as a
+    ; string is. Of a quoted key (`"max size": 3`) the text and what it
+    ; interpolates are: its quotes and colon stay, so that it still names its
+    ; value.
+    (quoted_atom) @literal
+    
+    (quoted_keyword [(quoted_content) (interpolation)] @literal)
+    
+    (comment) @comment
+    """
   ("kaikai", "cogcom") ->
     """
     ; Cognitive complexity, as km counts it; the functions come from the
@@ -207,6 +249,34 @@ pub fn source(grammar: String, name: String) : String = match (grammar, name) {
       (#not-any-of? @operand "Int" "Real" "Bool" "String" "Char" "Unit"))
     
     [(integer_literal) (real_literal) "_"] @operand
+    """
+  ("kaikai", "smells") ->
+    """
+    ; Code smells: a function with its name, each of its parameters, and its
+    ; body: a block, whose first and last lines open and close it, or what
+    ; follows `=` (`open`); and what is no code on a code line, a literal or
+    ; a comment.
+    (function_declaration name: (lower_identifier) @name) @function
+    
+    (function_declaration parameters: (parameters (parameter) @param))
+    
+    (function_declaration body: "=" @open)
+    
+    (function_declaration body: [(block) (case_block)] @body)
+    
+    ; An `extern` function with a body is one kaikai exports; without one it
+    ; declares a foreign function, and is none.
+    (extern_declaration name: (lower_identifier) @name body: (_)) @function
+    
+    (extern_declaration parameters: (parameters (parameter) @param) body: (_))
+    
+    (extern_declaration body: "=" @open)
+    
+    (extern_declaration body: (block) @body)
+    
+    [(string_literal) (triple_string_literal) (char_literal)] @literal
+    
+    (line_comment) @comment
     """
   ("rust", "cogcom") ->
     """
@@ -375,6 +445,23 @@ pub fn source(grammar: String, name: String) : String = match (grammar, name) {
     
     (fragment_specifier) @operand
     """
+  ("rust", "smells") ->
+    """
+    ; Code smells: a function with its name, each of its parameters, and its
+    ; body, a block whose first and last lines open and close it; and what
+    ; is no code on a code line, a literal or a comment. A function without
+    ; a body (a trait's signature) is none.
+    (function_item name: (identifier) @name) @function
+    
+    (function_item
+      parameters: (parameters [(parameter) (self_parameter) (variadic_parameter)] @param))
+    
+    (function_item body: (block) @body)
+    
+    [(string_literal) (raw_string_literal) (char_literal)] @literal
+    
+    [(line_comment) (block_comment)] @comment
+    """
   _ -> ""
 }
 
@@ -383,10 +470,13 @@ pub const ALL : [(String, String)] = [
   ("elixir", "cogcom"),
   ("elixir", "cycom"),
   ("elixir", "hal"),
+  ("elixir", "smells"),
   ("kaikai", "cogcom"),
   ("kaikai", "cycom"),
   ("kaikai", "hal"),
+  ("kaikai", "smells"),
   ("rust", "cogcom"),
   ("rust", "cycom"),
-  ("rust", "hal")
+  ("rust", "hal"),
+  ("rust", "smells")
 ]

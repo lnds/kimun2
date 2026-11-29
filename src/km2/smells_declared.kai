@@ -1,0 +1,142 @@
+# Which code lines declare a name, as km tells them: a numeric literal on
+# such a line is being given a name, which is the fix the magic_number
+# smell asks for. A declaration covers its line and the data it leaves
+# open: the members of an `enum`, a `const (...)` block, the elements of
+# a table, the alternatives of a `type` union.
+
+import km2.lexical.bytes.{byte, is_word}
+import km2.smells_text
+import km2.smells_text.{is_digit, paren}
+
+# Any of these before the first `=` of a line makes it a declaration,
+# whatever modifiers come first.
+const DECL_KEYWORDS : [String] = [
+  "const",
+  "constexpr",
+  "let",
+  "static",
+  "final",
+  "val",
+  "#define",
+  "enum",
+  "readonly",
+  "declare",
+  "export",
+  "local",
+  "type"
+]
+
+fn bracket(b: Int) : Int = match b {
+  40 -> 1
+  91 -> 1
+  123 -> 1
+  41 -> -1
+  93 -> -1
+  125 -> -1
+  _ -> 0
+}
+
+# Opening minus closing brackets of a line.
+fn bracket_balance(s: String) : Int = smells_text.summed(s, string.byte_length(s), bracket)
+
+fn in_name(b: Int) : Bool = is_word(b) or b >= 128
+
+fn has_word(s: String, word: String) : Bool = smells_text.contains_word(s, word, in_name)
+
+# Whether the `=` at `i` stands alone, not part of `==`, `<=`, `=>` and
+# the like.
+fn alone(s: String, i: Int) : Bool {
+  let next = byte(s, i + 1)
+  let joined = i > 0 and string.contains("=!<>+-*/%&|^:", string.slice(s, i - 1, 1))
+  next != 61 and next != 62 and (not joined)
+}
+
+# Where the first `=` of a line that assigns is, or -1: outside
+# parentheses, so that a parameter default (`f(int x = 1) {`) is none.
+fn plain_assign(s: String, i: Int, n: Int, depth: Int) : Int {
+  let d = depth + paren(byte(s, i))
+  if i >= n {
+    -1
+  } else if d == 0 and byte(s, i) == 61 and alone(s, i) {
+    i
+  } else {
+    plain_assign(s, i + 1, n, d)
+  }
+}
+
+fn holds_any(s: String, parts: [String]) : Bool = list.any(parts, p => string.contains(s, p))
+
+# Whether a declaration line opens data rather than a body: an
+# initializer (the bracket comes after a plain `=`), the members of an
+# `enum`, or a group (`const (`, `var (`).
+fn opens_data(s: String) : Bool {
+  let n = string.byte_length(s)
+  let at = plain_assign(s, 0, n, 0)
+  let initializer = at >= 0 and holds_any(string.slice(s, at, n - at), ["(", "[", "{"])
+  initializer or s == "const (" or s == "var (" or has_word(s, "enum")
+}
+
+fn ends_with_any(s: String, ends: [String]) : Bool = list.any(ends, e => string.ends_with(s, e))
+
+# Whether the data of a declaration that opened none on its line comes on
+# the next one.
+fn awaits_data(s: String, continues: Bool) : Bool {
+  let unfinished = continues and (not ends_with_any(s, [";", ","]))
+  has_word(s, "enum") or string.ends_with(s, "=") or unfinished
+}
+
+# Whether a line goes on with the declaration above it: it opens its
+# block, or continues its value with an operator.
+fn starts_continuation(s: String) : Bool =
+  list.any(["{", "(", "[", "|", "&"], p => string.starts_with(s, p))
+
+fn head_of(s: String) : String = match string.split_once(s, "=") {
+  Some(parts) -> parts.fst
+  None -> s
+}
+
+fn words(s: String) : [String] =
+  string.split(string.replace(string.replace(s, "\t", " "), "(", " "), " ")
+
+fn is_upper(b: Int) : Bool = b >= 65 and b <= 90
+
+fn in_constant(b: Int) : Bool = is_upper(b) or is_digit(b) or b == 95
+
+# Whether the line assigns to an upper-case name: `MAX_RETRIES = 5`.
+fn assigns_constant(s: String, head: String) : Bool {
+  let name = string.trim(head)
+  let assigns = string.byte_length(s) > string.byte_length(head)
+  let lettered = not smells_text.every(name, b => not is_upper(b))
+  assigns and lettered and smells_text.every(name, in_constant)
+}
+
+# Whether a line declares a name: a declaration keyword before its first
+# `=`, or an assignment to an upper-case name (a constant by convention).
+fn is_declaration_line(s: String) : Bool {
+  let head = head_of(s)
+  let keyword = list.any(words(string.to_lower(head)), w => list.contains(DECL_KEYWORDS, w))
+  keyword or assigns_constant(s, head)
+}
+
+#[doc("What is known of the declaration being read: the brackets of data it left open, and whether its data starts on the next line.")]
+pub type Declaring = { open: Int, pending: Bool }
+
+#[doc("No declaration being read.")]
+pub const NONE : Declaring = Declaring { open: 0, pending: false }
+
+# A line outside open data: whether it declares, and what it leaves.
+fn fresh(continues: Bool, s: String) : (Bool, Declaring) {
+  let balance = bracket_balance(s)
+  let declares = continues or is_declaration_line(s)
+  let data = declares and balance > 0 and (continues or opens_data(s))
+  let pending = declares and balance <= 0 and awaits_data(s, continues)
+  (declares, Declaring { open: if data { balance } else { 0 }, pending: pending })
+}
+
+#[doc("Whether a code line, trimmed, is a declaration or part of one, and what it leaves for the next.")]
+pub fn covers(d: Declaring, s: String) : (Bool, Declaring) =
+  if d.open > 0 {
+    (true, Declaring { ...d, open: d.open + bracket_balance(s) })
+  } else {
+    fresh(d.pending and starts_continuation(s), s)
+  }

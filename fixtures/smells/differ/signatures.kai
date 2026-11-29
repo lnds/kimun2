@@ -1,0 +1,9 @@
+# A signature over several lines is no body: km counts its lines.
+fn spread(
+  first: Int,
+  second: Int
+) : Int {
+  let sum = first + second
+  let twice = sum + sum
+  twice
+}

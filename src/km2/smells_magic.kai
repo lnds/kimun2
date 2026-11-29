@@ -1,0 +1,119 @@
+# The magic_number smell: a bare numeric literal in logic, rather than
+# the value of something named. Read line by line, as km reads it, over
+# code lines without the text of their literals and comments.
+#
+# Left out: declarations (`smells_declared`), trivial values, and
+# literals a key or a parameter already names (`connect: 3`,
+# `"MAX": 4093`, `code: int = 303`).
+
+import km2.lexical.bytes.{byte, is_alpha, is_word, is_space}
+import km2.lines.{Code}
+import km2.smell.{Smell, SmMagicNumber}
+import km2.smells_declared
+import km2.smells_declared.{Declaring}
+import km2.smells_text
+import km2.smells_text.{is_digit, paren}
+import km2.smells_view.{Line}
+
+const TRIVIAL : [String] = ["0", "1", "2", "-1"]
+
+fn is_hex(b: Int) : Bool = is_digit(b) or (b >= 65 and b <= 70) or (b >= 97 and b <= 102)
+
+# The letters and marks of a literal that are no hex digit: `.`, `_`,
+# `x`, `X`, `o`, `O`.
+const MARKS : [Int] = [46, 95, 120, 88, 111, 79]
+
+# A byte of a numeric literal: a digit, a hex letter, a dot, a digit
+# separator or a prefix letter.
+fn is_numeric(b: Int) : Bool = is_hex(b) or list.contains(MARKS, b)
+
+fn is_sign(b: Int) : Bool = b == 43 or b == 45
+
+fn is_exponent(b: Int) : Bool = b == 101 or b == 69
+
+# The end of the numeric literal at `j`, an exponent's sign included.
+fn literal_end(s: String, j: Int, n: Int) : Int =
+  if j >= n or (not is_numeric(byte(s, j))) {
+    j
+  } else {
+    let signed = is_exponent(byte(s, j)) and is_sign(byte(s, j + 1))
+    literal_end(s, if signed { j + 2 } else { j + 1 }, n)
+  }
+
+# Whether the `-` at `i` is the sign of a literal, not a subtraction.
+fn is_negative_prefix(s: String, i: Int) : Bool {
+  let after_operand = i > 0 and (is_alpha(byte(s, i - 1)) or is_digit(byte(s, i - 1)))
+  byte(s, i) == 45 and is_digit(byte(s, i + 1)) and (not after_operand)
+}
+
+fn trimmed_end(s: String, n: Int) : Int =
+  if n > 0 and is_space(byte(s, n - 1)) { trimmed_end(s, n - 1) } else { n }
+
+# Whether the literal at `start` is the value of something named: a key
+# (`name: 3`, `key => 3`) or a parameter default (`code: int = 303`
+# inside parentheses).
+fn is_named_value(s: String, start: Int) : Bool {
+  let n = trimmed_end(s, start)
+  let last = byte(s, n - 1)
+  let before = byte(s, n - 2)
+  let arrow = last == 62 and before == 61
+  let key = last == 58 and before != 58
+  let default = last == 61 and before != 61 and smells_text.summed(s, n, paren) > 0
+  arrow or key or default
+}
+
+fn without_dots(s: String) : String = match string.drop_suffix(s, ".") {
+  Some(rest) -> without_dots(rest)
+  None -> s
+}
+
+# Whether the literal from `start`, its sign included, to `end` is magic:
+# no part of a name, not the value of something named, not trivial.
+fn is_magic(s: String, start: Int, end: Int) : Bool {
+  let in_name = (start > 0 and is_word(byte(s, start - 1))) or is_word(byte(s, end))
+  let trivial = list.contains(TRIVIAL, without_dots(string.slice(s, start, end - start)))
+  not (in_name or trivial or is_named_value(s, start))
+}
+
+fn next_digit(s: String, i: Int, n: Int) : Int =
+  if i < n and (not is_digit(byte(s, i))) { next_digit(s, i + 1, n) } else { i }
+
+# Whether a code line, trimmed, holds a magic number from `j` on: each
+# literal is read from its first digit, or from the sign before it.
+fn has_magic_number(s: String, j: Int, n: Int) : Bool {
+  let digits = next_digit(s, j, n)
+  let start = if digits > j and is_negative_prefix(s, digits - 1) { digits - 1 } else { digits }
+  let end = literal_end(s, digits, n)
+  if digits >= n {
+    false
+  } else if is_magic(s, start, end) {
+    true
+  } else {
+    has_magic_number(s, end, n)
+  }
+}
+
+# The magic number of a code line, given the declaration being read.
+fn found(l: Line, number: Int, d: Declaring) : ([Smell], Declaring) {
+  let text = string.trim(l.text)
+  let (declared, next) = smells_declared.covers(d, text)
+  if declared or (not has_magic_number(text, 0, string.byte_length(text))) {
+    ([], next)
+  } else {
+    ([Smell { kind: SmMagicNumber, line: number, detail: "magic number in code" }], next)
+  }
+}
+
+fn each(lines: [Line], number: Int, d: Declaring, acc: [Smell]) : [Smell] = match lines {
+  [] -> list.reverse(acc)
+  [l, ...rest] ->
+    if l.kind == Code {
+      let (smells, next) = found(l, number, d)
+      each(rest, number + 1, next, smells ++ acc)
+    } else {
+      each(rest, number + 1, d, acc)
+    }
+}
+
+#[doc("The magic numbers of a file's lines as the smells read them: one smell per code line that holds one.")]
+pub fn smells(lines: [Line]) : [Smell] = each(lines, 1, smells_declared.NONE, [])

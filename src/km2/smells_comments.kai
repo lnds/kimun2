@@ -1,0 +1,163 @@
+# The smells of comments, read line by line as km reads them: a debt
+# marker (`TODO`, `FIXME`), and consecutive comment lines that read as
+# code.
+
+import km2.lexical.bytes.{is_word}
+import km2.lines.{Comment, Code}
+import km2.smell.{Smell, SmTodoDebt, SmCommentedOutCode}
+import km2.smells_text
+import km2.smells_view.{Line}
+
+# Markers matched in any case: jargon unlikely in prose.
+const DEBT_ANY_CASE : [String] = ["TODO", "FIXME", "HACK", "XXX"]
+
+# Matched in upper case only: `bug` is a common word.
+const DEBT_UPPER : [String] = ["BUG"]
+
+fn marker(line: String) : Option[String] {
+  let upper = string.to_upper(line)
+  list.find(DEBT_ANY_CASE, w => smells_text.contains_word(upper, w, is_word))
+    |> option.or_else(() => list.find(DEBT_UPPER, w => smells_text.contains_word(line, w, is_word)))
+}
+
+fn debt(lines: [Line], number: Int, acc: [Smell]) : [Smell] = match lines {
+  [] -> list.reverse(acc)
+  [l, ...rest] -> match if l.kind == Comment { marker(l.text) } else { None } {
+    Some(w) ->
+      debt(rest, number + 1, [
+        Smell { kind: SmTodoDebt, line: number, detail: "#{w} comment" },
+        ...acc
+      ])
+    None -> debt(rest, number + 1, acc)
+  }
+}
+
+#[doc("The debt markers of a file's comment lines: one smell per line that holds one.")]
+pub fn todo_debt(lines: [Line]) : [Smell] = debt(lines, 1, [])
+
+# Statement terminators, braces, control flow: rare in documentation.
+const STRONG : [String] = [";", "{", "}", "return ", "if(", "for(", "while(", "else{"]
+
+# Keywords documentation writes too: they count beside a strong one.
+const WEAK : [String] = [
+  "if ",
+  "for ",
+  "while ",
+  "else ",
+  "let ",
+  "var ",
+  "const ",
+  "fn ",
+  "def ",
+  "func ",
+  "function ",
+  "class ",
+  "= ",
+  "=>",
+  "->"
+]
+
+fn without_all(s: String, prefix: String) : String = match string.drop_prefix(s, prefix) {
+  Some(rest) -> without_all(rest, prefix)
+  None -> s
+}
+
+# A comment line without the markers it starts with.
+fn stripped(line: String) : String =
+  ["///", "//", "#", "--", "%", "/*", "*"]
+    |> list.foldl(string.trim(line), without_all)
+    |> string.trim
+
+fn hits(s: String, patterns: [String]) : Int =
+  patterns |> list.foldl(0, (n, p) => if string.contains(s, p) { n + 1 } else { n })
+
+# Whether a comment line reads as code: a strong pattern, and one more.
+fn reads_as_code(line: String) : Bool {
+  let s = stripped(line)
+  let strong = hits(s, STRONG)
+  strong > 0 and strong + hits(s, WEAK) >= 2
+}
+
+fn starts_with_any(s: String, prefixes: [String]) : Bool =
+  list.any(prefixes, p => string.starts_with(s, p))
+
+# Whether each line is documentation by its markers: a `///` or `//!`
+# line, or a line of a `/** */` or `/*! */` block.
+fn marked(lines: [Line], in_block: Bool, acc: [Bool]) : [Bool] = match lines {
+  [] -> list.reverse(acc)
+  [l, ...rest] -> {
+    let text = string.trim_left(l.text)
+    let block = in_block or starts_with_any(text, ["/**", "/*!"])
+    let doc = block or starts_with_any(text, ["///", "//!"])
+    marked(rest, block and (not string.contains(text, "*/")), [doc, ...acc])
+  }
+}
+
+# Declarations a doc comment with an example sits right above.
+const DECLARATIONS : [String] = ["func ", "type ", "var ", "const ", "package "]
+
+fn is_example(l: Line) : Bool = string.starts_with(string.trim_left(l.text), "//\t")
+
+# A comment block read so far: its lines and whether each is
+# documentation, last first.
+type Block = { lines: [Line], docs: [Bool] }
+
+const NO_BLOCK : Block = Block { lines: [], docs: [] }
+
+# The flags of a block that ends at a code line: all documentation when
+# the line declares and the block holds an example indented with a tab.
+fn closed(b: Block, code: Line) : [Bool] =
+  if starts_with_any(code.text, DECLARATIONS) and list.any(b.lines, is_example) {
+    list.repeat(true, list.length(b.docs))
+  } else {
+    b.docs
+  }
+
+# Whether each line is documentation, the examples of doc comments
+# included; `acc` holds the flags of the lines before the open block,
+# last first.
+fn documented(lines: [Line], docs: [Bool], b: Block, acc: [Bool]) : [Bool] =
+  match (lines, docs) {
+    ([l, ...ls], [d, ...ds]) -> match l.kind {
+      Comment -> documented(ls, ds, Block { lines: [l, ...b.lines], docs: [d, ...b.docs] }, acc)
+      Code -> documented(ls, ds, NO_BLOCK, [d, ...closed(b, l) ++ acc])
+      _ -> documented(ls, ds, NO_BLOCK, [d, ...b.docs ++ acc])
+    }
+    _ -> list.reverse(b.docs ++ acc)
+  }
+
+# A run of comment lines that read as code: where it starts, 0 for none,
+# and how long it is.
+type Run = { start: Int, length: Int }
+
+fn flushed(r: Run, acc: [Smell]) : [Smell] =
+  if r.length >= 2 {
+    [
+      Smell {
+        kind: SmCommentedOutCode,
+        line: r.start,
+        detail: "#{r.length} lines of commented-out code"
+      },
+      ...acc
+    ]
+  } else {
+    acc
+  }
+
+fn runs(lines: [Line], docs: [Bool], number: Int, r: Run, acc: [Smell]) : [Smell] =
+  match (lines, docs) {
+    ([l, ...ls], [d, ...ds]) ->
+      if l.kind == Comment and (not d) and reads_as_code(l.text) {
+        let start = if r.length == 0 { number } else { r.start }
+        runs(ls, ds, number + 1, Run { start: start, length: r.length + 1 }, acc)
+      } else {
+        runs(ls, ds, number + 1, Run { start: 0, length: 0 }, flushed(r, acc))
+      }
+    _ -> list.reverse(flushed(r, acc))
+  }
+
+#[doc("The commented-out code of a file's lines: one smell per run of two or more comment lines that read as code, documentation left out.")]
+pub fn commented_out(lines: [Line]) : [Smell] {
+  let docs = documented(lines, marked(lines, false, []), NO_BLOCK, [])
+  runs(lines, docs, 1, Run { start: 0, length: 0 }, [])
+}

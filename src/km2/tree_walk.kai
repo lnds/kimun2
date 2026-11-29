@@ -25,9 +25,10 @@ fn grammar_for(language: String, wanted: [String]) : Option[String] =
 fn measure[r](
   s: Source,
   wanted: [String],
+  text: (String) -> Option[String] / File + Stderr,
   f: (Parsed) -> [r] / Trees
 ) : [r] / File + Stderr + Trees =
-  match generated.code_text(s.path) {
+  match text(s.path) {
     None -> []
     Some(src) -> {
       let spec = languages.refine(s.path, s.spec, src)
@@ -51,11 +52,12 @@ fn grammars(part: [Source], wanted: [String]) : [String] =
 fn measured_part[r](
   wanted: [String],
   part: [Source],
+  text: (String) -> Option[String] / File + Stderr,
   f: (Parsed) -> [r] / Trees
 ) : [r] / File + Stderr + Ffi =
   syntax.with_trees(
     grammars(part, wanted) || (g => (wanted | (q => (g, q)))),
-    () => (part || (s => measure(s, wanted, f)))
+    () => (part || (s => measure(s, wanted, text, f)))
   )
 
 # Fibers that parse at once, each with its own queries.
@@ -75,16 +77,24 @@ pub fn measured[r](
   f: (Parsed) -> [r] / Trees
 ) : [r] / File + Stderr + Ffi + Spawn = measured_each([query], files, f)
 
-#[doc("What `f` measures in each file of a language every query in `wanted` is written for, the files read in consecutive parts on fibers of their own; the results come back in walk order.")]
+#[doc("What `f` measures in each file of a language every query in `wanted` is written for, binary and generated files left out; see `measured_texts`.")]
 pub fn measured_each[r](
   wanted: [String],
   files: [Source],
+  f: (Parsed) -> [r] / Trees
+) : [r] / File + Stderr + Ffi + Spawn = measured_texts(wanted, files, generated.code_text, f)
+
+#[doc("What `f` measures in each file of a language every query in `wanted` is written for and whose text `text` gives, the files read in consecutive parts on fibers of their own; the results come back in the order of the files.")]
+pub fn measured_texts[r](
+  wanted: [String],
+  files: [Source],
+  text: (String) -> Option[String] / File + Stderr,
   f: (Parsed) -> [r] / Trees
 ) : [r] / File + Stderr + Ffi + Spawn {
   let size = (list.length(files) + PARTS - 1) / PARTS
   nursery { n ->
     let fibers = parts(files, if size > 0 { size } else { 1 }, [])
-      | (p => n.spawn(() => measured_part(wanted, p, f)))
+      | (p => n.spawn(() => measured_part(wanted, p, text, f)))
     fibers || (fb => n.await(fb))
   }
 }
