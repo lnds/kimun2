@@ -3,6 +3,10 @@
 ; functions.
 (function_declaration name: (lower_identifier) @name) @function
 
+; An `extern` function with a body is one kaikai exports to C; without one
+; it declares a foreign function and is none.
+(extern_declaration name: (lower_identifier) @name body: (_)) @function
+
 ["if" "match" "case" "when" "handle" "with" "and" "or" "??"] @branch
 
 ; Top-level nodes: a file whose only ones are comments has no code.
