@@ -1,8 +1,8 @@
-import km2.gitignore
-import km2.gitignore.{Ignored, Whitelisted, Unmatched}
+import ahu.ignore
+import ahu.ignore.{Ignored, Whitelisted, Unmatched}
 
-fn v(text: String, path: String, is_dir: Bool) : gitignore.Verdict =
-  gitignore.matched(gitignore.parse("./repo", text), path, is_dir)
+fn v(text: String, path: String, is_dir: Bool) : ignore.Verdict =
+  ignore.matched(ignore.parse("./repo", text), path, is_dir)
 
 test "a pattern without a slash matches at any depth" {
   assert v("*.log\n", "./repo/a/b/x.log", false) == Ignored
