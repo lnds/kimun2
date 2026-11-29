@@ -72,7 +72,6 @@ Where km2 does not yet behave as `km`, because kaikai or ahu lacks something it 
 
 | Behaviour | km | km2 | Upstream |
 |---|---|---|---|
-| A command that fails (`--since 6x`, a path outside a repository) | `error: ...` | `Error: ...` | kaikailang-org/ahu#47 |
 | `churn`, `age`: a rename near the 50% similarity threshold | followed as libgit2 scores similarity | followed as `git log -M` scores it | km2 reads history through the `git` program; kaikai has no libgit2 binding. On `lnds/kaikai`, 5 of 879 files differ. |
 | `authors`: `last_active` of an author whose commits share one commit time | an older commit's author date (seen in `lnds/kimun` and `phoenixframework/phoenix`, one author each) | the newest commit's author date | libgit2's time sort leaves commits with the same commit time in no set order, so km may meet an older one first. |
-| An unknown element in a comma-separated `--kind` (`code,nope`) | `error: ...`, exit 2 | `Error: ...`, exit 1 | kaikailang-org/ahu#45 |
+| An unknown element in a comma-separated `--kind` (`code,nope`) | `error: ...`, exit 2 | `error: ...`, exit 1 | kaikailang-org/ahu#45 |
