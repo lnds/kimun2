@@ -79,7 +79,7 @@ pub fn common(c: cli.Context, cfg: Config) : Result[Common, String] / Stderr {
     exclude_ext: selection.normalized(exclude ++ cfg.exclude_extensions),
     exclude_dirs: cli.texts(c, "exclude-dir") ++ cfg.exclude_dirs,
     globs: compiled(cli.texts(c, "exclude") ++ cfg.exclude_patterns, exclude_warning),
-    submodules: cfg.submodules,
+    submodules: cli.boolean(c, "submodules") or cfg.submodules,
     left_out: []
   }
   Ok(Common {
@@ -230,6 +230,12 @@ pub fn with_common[e](cmd: cli.Command[e]) : cli.Command[e] =
         "Read only files of these kinds: code, docs, infra, data or all. Repeatable or comma-separated"
       )
         |> cli.value_name("KIND")
+    )
+    |> cli.with_option(
+      cli.boolean_option(
+        "submodules",
+        "Read submodules too, and other repositories nested in the tree, at a ref as in the working tree. Left out by default. Also `submodules = true` under [walk] in .kimun.toml"
+      )
     )
     |> cli.with_option(
       cli.boolean_option(

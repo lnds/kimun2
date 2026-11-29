@@ -71,7 +71,7 @@ differ() {
   fi
 }
 
-REFUSED="error: --fail-on-increase does not read submodules at a ref yet: run it with [walk] submodules = false"
+REFUSED="error: --fail-on-increase does not read submodules at a ref yet: run it without --submodules and with [walk] submodules = false"
 
 # A copy under export-ignore, and an export-subst file, at both commits.
 r=$TMP/export-ignore
@@ -190,5 +190,17 @@ printf '[walk]\nsubmodules = true\n' > "$r/.kimun.toml"
 compare "$r" dups --format short .
 compare "$r" loc --list-excluded .
 rm -f "$r/.kimun.toml"
+
+# --submodules has the effect of [walk] submodules = true, on every family.
+r=$TMP/submodule
+compare "$r" dups --submodules --format short .
+compare "$r" loc --submodules --list-excluded .
+compare "$r" cycom --submodules --format json .
+compare "$r" churn --submodules --format json .
+differ "$r" "dups dup:58.3% lines:14 groups:1
+error: quality gate failed: duplication increased from 41.18% to 58.33% vs HEAD~1
+exit 1" "dups dup:58.3% lines:14 groups:1
+$REFUSED
+exit 1" dups --submodules --fail-on-increase HEAD~1 --format short .
 
 exit $status
