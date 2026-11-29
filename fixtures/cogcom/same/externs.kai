@@ -1,0 +1,13 @@
+extern "C" fn exported(a: Int, b: Int) : Int = if a > b { a } else { b }
+
+extern "C" fn long_export(a: Int) : Int {
+  let x = a
+  match x {
+    0 -> 1
+    _ -> x + 88
+  }
+}
+
+extern "C" fn cos(x: Real) : Real / Ffi
+
+fn plain(a: Bool, b: Bool) : Bool = a and b
