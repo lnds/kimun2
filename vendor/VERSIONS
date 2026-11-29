@@ -1,5 +1,7 @@
 # name          repository                                          ref
 tree-sitter     https://github.com/tree-sitter/tree-sitter.git      v0.27.2
+# Fork: returns to a release once tree-sitter/tree-sitter-rust#324 ships.
 rust            https://github.com/lnds/tree-sitter-rust.git        768f2b51989867ddc4e1b7db55d35129a592efa3
 kaikai          https://github.com/kaikailang-org/tree-sitter-kaikai.git v0.3.0
+# Fork: returns to a release once elixir-lang/tree-sitter-elixir#92 ships.
 elixir          https://github.com/lnds/tree-sitter-elixir.git      aabb6afabf2ad7b0ae597142893e0f49b2266d92
