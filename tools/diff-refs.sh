@@ -54,6 +54,25 @@ compare() {
   fi
 }
 
+# An accepted difference: km and km2 each give the output expected of them
+# (each ends with its exit code).
+differ() {
+  local dir=$1 want_km=$2 want_km2=$3; shift 3
+  local a b
+  a=$(cd "$dir" && km "$@" 2>&1 | unref; echo "exit ${PIPESTATUS[0]}")
+  b=$(cd "$dir" && "$KM2" "$@" 2>&1 | unref; echo "exit ${PIPESTATUS[0]}")
+  if [ "$a" == "$want_km" ] && [ "$b" == "$want_km2" ]; then
+    echo "DIFFERS AS PINNED  [$(basename "$dir")] $*"
+  else
+    echo "UNEXPECTED  [$(basename "$dir")] $*"
+    diff <(echo "$want_km") <(echo "$a") | sed 's/^/  km  /' | head -6
+    diff <(echo "$want_km2") <(echo "$b") | sed 's/^/  km2 /' | head -6
+    status=1
+  fi
+}
+
+REFUSED="error: --fail-on-increase does not read submodules at a ref yet: run it with [walk] submodules = false"
+
 # A copy under export-ignore, and an export-subst file, at both commits.
 r=$TMP/export-ignore
 base "$r"; mkdir -p "$r/ignored"
@@ -94,6 +113,35 @@ compare "$r" loc --list-excluded .
 compare "$TMP/export-ignore" dups --fail-on-increase HEAD --format terse lib/a.rs
 compare "$TMP/export-ignore" dups --fail-on-increase HEAD~1 --format terse lib/c.rs
 compare "$TMP/export-ignore/lib" dups --fail-on-increase HEAD --format terse a.rs
+
+# [walk] submodules = true: km reads each submodule at the ref; km2 refuses
+# the gate when the working tree holds one or the ref records one.
+o=$TMP/mostly-unique
+mkdir -p "$o"; git_q init -q "$o"
+printf '%s\n' "$BODY" > "$o/one.rs"
+for i in $(seq 1 40); do printf 'fn u%d() -> u32 { %d }\n' "$i" "$i"; done > "$o/two.rs"
+commit "$o" sub
+r=$TMP/reads-submodules
+base "$r"; printf '%s\n' "$BODY" > "$r/lib/c.rs"
+printf '[walk]\nsubmodules = true\n' > "$r/.kimun.toml"
+git_q -C "$r" submodule add -q "$o" sub
+commit "$r" one
+git_q clone -q "$r" "$TMP/fresh-clone"
+differ "$r" "dups dup:21.9% lines:14 groups:1
+exit 0" "dups dup:21.9% lines:14 groups:1
+$REFUSED
+exit 1" dups --format short --fail-on-increase HEAD
+differ "$TMP/fresh-clone" "dups dup:41.2% lines:7 groups:1
+warning: submodule sub is left out on both sides: it is not checked out (git submodule update --init sub)
+exit 0" "dups dup:41.2% lines:7 groups:1
+$REFUSED
+exit 1" dups --format short --fail-on-increase HEAD
+git_q -C "$r" rm -q sub; commit "$r" two
+differ "$r" "dups dup:41.2% lines:7 groups:1
+error: quality gate failed: duplication increased from 21.88% to 41.18% vs HEAD~1
+exit 1" "dups dup:41.2% lines:7 groups:1
+$REFUSED
+exit 1" dups --format short --fail-on-increase HEAD~1
 
 # [walk] submodules = true reads nested repositories in the working tree.
 r=$TMP/submodule

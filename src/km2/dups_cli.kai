@@ -115,7 +115,8 @@ fn no_increase(w: Common, cfg: Config, s: Settings, git_ref: String, now: Metric
   let file_root = is_file(w.root)
   let repo = git.discover(if file_root { parent(w.root) } else { w.root })!
   let stops = walk.files(w.root, false, selection.EMPTY).nested
-  if cfg.submodules and stops != [] {
+  let in_ref = if cfg.submodules { at_ref.holds_submodule(repo, git_ref)! } else { false }
+  if cfg.submodules and (stops != [] or in_ref) {
     Err(NO_SUBMODULES_AT_REF)
   } else {
     let tree = at_ref.write(repo, git_ref)!

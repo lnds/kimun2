@@ -17,6 +17,14 @@ fn commit_of(repo: git.Repo, git_ref: String) : Result[String, String] / Process
     None -> Err(not_found(git_ref))
   }
 
+#[doc("Whether the tree of `git_ref` records a submodule (a gitlink) under the path analyzed; `Err` is km's message for a ref that does not resolve to a commit.")]
+pub fn holds_submodule(repo: git.Repo, git_ref: String) : Result[Bool, String] / Process {
+  let commit = commit_of(repo, git_ref)!
+  let under = if repo.prefix == "" { [] } else { ["--", repo.prefix] }
+  let listing = git.run(["-C", repo.work_tree, "ls-tree", "-r", commit, ...under]) ?? ""
+  Ok(list.any(string.lines(listing), l => string.starts_with(l, "160000 ")))
+}
+
 fn temporary() : Result[String, String] / File + Env + Process =
   match git.run_program("mktemp", ["-d", path.join(dir.temp_dir(), "km2-ref.XXXXXX")]) {
     Some(out) -> Ok(string.trim(out))
