@@ -5,13 +5,15 @@ KAI ?= kai
 KM  ?= km
 KM2 := ./km2
 
-KAI_VERSION := $(shell cat .kaikai-version)
-
 .PHONY: build test fmt fmt-check lint toolchain gate-km gate-km2 gate diff-km corpus ci
 
+# km2 builds with the latest kaikai and is compared with the latest km:
+# both must be installed, and the versions found are printed, not required.
 toolchain:
-	@$(KAI) --version | grep -q " $(KAI_VERSION) " || \
-	  { echo "toolchain: kaikai $(KAI_VERSION) required (.kaikai-version), found: $$($(KAI) --version | head -1)"; exit 1; }
+	@command -v $(KAI) >/dev/null || { echo "toolchain: $(KAI) not found; install the latest kaikai release"; exit 1; }
+	@command -v $(KM) >/dev/null || { echo "toolchain: $(KM) not found; install the latest km release"; exit 1; }
+	@echo "toolchain: $$($(KAI) --version | head -1)"
+	@echo "toolchain: $$($(KM) --version | head -1)"
 
 build: toolchain
 	$(KAI) build -o $(KM2)
@@ -54,4 +56,4 @@ corpus: build
 	@bash tools/corpus.sh --km2 $(KM2) fetch
 	@bash tools/corpus.sh --km2 $(KM2) run
 
-ci: fmt-check lint build test gate diff-km
+ci: toolchain fmt-check lint build test gate diff-km
