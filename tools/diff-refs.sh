@@ -4,7 +4,8 @@
 # output and exit code. Covers what `dups --fail-on-increase` must measure
 # alike at the ref and in the working tree: files under `export-ignore`,
 # `export-subst`, end-of-line attributes, a submodule, a repository cloned
-# inside the tree, a PATH that is a file, and `[walk] submodules = true`.
+# inside the tree, a PATH that is a file, `[walk] submodules = true`, and a
+# smudge filter configured outside the tree.
 #
 #   tools/diff-refs.sh [KM2]
 #
@@ -183,6 +184,33 @@ error: quality gate failed: duplication increased from 22.95% to 50.00% vs HEAD~
 exit 1" "dups dup:50.0% lines:7 groups:1
 $REFUSED
 exit 1" dups --format short --fail-on-increase HEAD~1 ./:dir
+
+# A smudge filter assigned outside the tree, in `.git/info/attributes` or in
+# the file `core.attributesFile` names: the ref is measured as stored, the
+# filter never runs, and the real increase fails the gate as in km.
+f=$TMP/smudge-filter.sh
+printf '#!/bin/sh\ncat > /dev/null\ntouch "$1"\ncat "$2"\n' > "$f"; chmod +x "$f"
+for where in info global; do
+  for reads in true false; do
+    r=$TMP/smudge-$where-$reads
+    base "$r"; commit "$r" one
+    printf '%s\n' "$BODY" > "$r/lib/c.rs"
+    printf '[walk]\nsubmodules = %s\n' "$reads" > "$r/.kimun.toml"
+    commit "$r" two
+    git_q -C "$r" config filter.dup.smudge "$f $r.ran $r/lib/a.rs"
+    if [ "$where" = info ]; then
+      printf '*.rs filter=dup\n' > "$r/.git/info/attributes"
+    else
+      printf '*.rs filter=dup\n' > "$r.attributes"
+      git_q -C "$r" config core.attributesFile "$r.attributes"
+    fi
+    compare "$r" dups --format short --fail-on-increase HEAD~1
+    if [ -e "$r.ran" ]; then
+      echo "RAN   [$(basename "$r")] a local smudge filter ran"
+      status=1
+    fi
+  done
+done
 
 # [walk] submodules = true reads nested repositories in the working tree.
 r=$TMP/submodule

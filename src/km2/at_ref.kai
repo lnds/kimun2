@@ -48,38 +48,102 @@ fn temporary() : Result[String, String] / File + Env + Process =
     None -> Err("cannot create a temporary directory")
   }
 
-# Runs git in the repository against an index of its own, never the
-# repository's: `os/process` sets no environment, so `env` does.
-fn with_index(repo: git.Repo, index: String, args: [String]) : Option[String] / Process =
-  git.run_program("env", ["GIT_INDEX_FILE=#{index}", "git", "-C", repo.work_tree, ...args])
+# A repository of its own, in the temporary directory `dir`, that reads the
+# objects of the repository analyzed and none of its configuration.
+type Isolated = { dir: String, objects: String }
 
-# Every blob of the commit as it is stored, as km's libgit2 writes them:
-# attributes are read from the empty tree, so no `export-ignore`,
-# `export-subst`, filter or end-of-line conversion applies, and a
-# submodule is written as nothing.
+# Runs git in `iso` against an index of its own. `os/process` sets no
+# environment, so `env` does: no configuration but that of `iso`, no
+# system attributes, and no git variable of the caller's environment.
+fn isolated_git(iso: Isolated, args: [String]) : Option[String] / Process =
+  git.run_program(
+    "env",
+    [
+      "-u",
+      "GIT_CONFIG_PARAMETERS",
+      "-u",
+      "GIT_CONFIG_COUNT",
+      "-u",
+      "GIT_WORK_TREE",
+      "GIT_CONFIG_NOSYSTEM=1",
+      "GIT_CONFIG_GLOBAL=/dev/null",
+      "GIT_ATTR_NOSYSTEM=1",
+      "GIT_DIR=#{path.join(iso.dir, "git")}",
+      "GIT_OBJECT_DIRECTORY=#{iso.objects}",
+      "GIT_INDEX_FILE=#{path.join(iso.dir, "index")}",
+      "git",
+      ...args
+    ]
+  )
+
+# The objects directory of the repository, shared by its worktrees, and the
+# hash its objects are named by.
+fn storage(repo: git.Repo) : Option[(String, String)] / Process =
+  match git.run([
+    "-C",
+    repo.work_tree,
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-path",
+    "objects",
+    "--show-object-format"
+  ])
+    |> option.map(string.lines) {
+    Some([objects, format, ..._]) -> Some((objects, format))
+    _ -> None
+  }
+
+# `core.symlinks` of the repository, on unless set, as km reads it: a link
+# is written as a link, which no walk follows, or else as a file holding
+# its target.
+fn symlinks(repo: git.Repo) : String =
+  match git.run(["-C", repo.work_tree, "config", "--type=bool", "core.symlinks"]) {
+    Some(v) -> string.trim(v)
+    None -> "true"
+  }
+
+fn checked_out(repo: git.Repo, commit: String, d: String) : Option[String] / Process {
+  let (objects, format) = storage(repo)!
+  let iso = Isolated { dir: d, objects: objects }
+  isolated_git(iso, [
+    "init",
+    "-q",
+    "--bare",
+    "--template=",
+    "--object-format=#{format}",
+    path.join(d, "git")
+  ])!
+  isolated_git(iso, ["read-tree", commit])!
+  let empty = isolated_git(iso, ["hash-object", "-t", "tree", "/dev/null"])!
+  isolated_git(
+    iso,
+    [
+      "--work-tree=#{d}",
+      "--attr-source=#{string.trim(empty)}",
+      "-c",
+      "core.bare=false",
+      "-c",
+      "core.attributesFile=/dev/null",
+      "-c",
+      "core.autocrlf=false",
+      "-c",
+      "core.eol=lf",
+      "-c",
+      "core.symlinks=#{symlinks(repo)}",
+      "checkout-index",
+      "--all",
+      "--prefix=#{path.join(d, "tree")}/"
+    ]
+  )
+}
+
+# Every blob of the commit as it is stored, as km's libgit2 writes them.
+# git runs in a repository with no configuration, so no filter driver
+# exists, and reads attributes from the empty tree and from no file, so no
+# `export-ignore`, `export-subst`, `ident` or end-of-line conversion
+# applies. A submodule is written as nothing.
 fn extracted(repo: git.Repo, commit: String, d: String) : Result[Unit, String] / Process {
-  let index = path.join(d, "index")
-  let written = git.run(["-C", repo.work_tree, "hash-object", "-t", "tree", "/dev/null"])
-    |> option.and_then(
-      empty => (with_index(repo, index, ["read-tree", commit])
-        |> option.and_then(
-          read => with_index(
-            repo,
-            index,
-            [
-              "--attr-source=#{string.trim(empty)}",
-              "-c",
-              "core.autocrlf=false",
-              "-c",
-              "core.eol=lf",
-              "checkout-index",
-              "--all",
-              "--prefix=#{path.join(d, "tree")}/"
-            ]
-          )
-        ))
-    )
-  match written {
+  match checked_out(repo, commit, d) {
     Some(_) -> Ok(())
     None -> Err("cannot write the tree of #{commit}")
   }
