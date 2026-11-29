@@ -36,7 +36,7 @@ Each is pinned to a release tag in `kai.toml` and added when the first module us
 
 ## Commands
 
-`make ci` is everything CI runs: format, lint, build, tests, the quality gate with `km` and with `km2`, and the differential tests against `km`. The kaikai version is pinned in `.kaikai-version`.
+`make ci` is everything CI runs: format, lint, build, tests, the quality gate with `km` and with `km2`, and the differential tests against `km`. km2 builds with the latest kaikai release and is compared with the latest `km` release; `make toolchain` checks that both are installed and prints the versions it finds.
 
 ## Principles
 

@@ -23,21 +23,22 @@ Rust line by line.
 is one signature. When in doubt between two forms, write both and let the
 compiler decide.
 
-## Kaikai 0.196.3
+## The latest kaikai
 
-The pinned version is in `.kaikai-version`. Breaking changes since 0.193
-that older examples (and older repos) do not reflect:
+km2 builds with the latest kaikai release; `make toolchain` prints the
+version it finds. Rules that older examples (and older repos) do not
+reflect:
 
-- A partial handler inside a lambda, or in a `test`, `bench`, `check` or
-  `const` body, is a compile error, as it already was in a `fn` body
-  (0.193). Since 0.195, a handler that omits an op inherits it when the
-  effect's default gives a clause for it.
+- A partial handler is a compile error wherever it is written: a `fn`
+  body, a lambda, or a `test`, `bench`, `check` or `const` body. A
+  handler that omits an op inherits it when the effect's default gives a
+  clause for it.
 - Reading or building a `priv` field of another module in a lambda, a
   `const` or a `test` body is an error, and so is spawning, in a `test`
   body, a thunk that captures per-fiber state or runs an effect nothing
-  resolves (0.194).
+  resolves.
 - An effect performed in a dispatching-pipe stage appears in the enclosing
-  row and must be handled or declared (0.196).
+  row and must be handled or declared.
 
 ## Reuse the stdlib and the ecosystem before writing helpers
 
@@ -184,8 +185,7 @@ exists (`tools/quality-gate.sh`):
 
 ## Traps
 
-Each of these cost a debugging session in kalku and was rechecked
-against 0.196.3; none is in `kai info`.
+Each of these cost a debugging session in kalku; none is in `kai info`.
 
 - **Constructor names collide across modules**, and the collision is a
   *runtime* panic (`ambiguous constructor 'X'`), not a compile error.
