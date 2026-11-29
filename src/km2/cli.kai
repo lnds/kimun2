@@ -59,13 +59,35 @@ fn resolved(argv: [String]) : Int / Stdout + Stderr + File + Env + Process + Clo
       Stderr.eprint("error: #{cli.error_message(error)}")
       USAGE_ERROR
     }
-    # A command that fails is reported as `error: ...` too, with exit code 1.
-    Ok(Invoke(command, context)) -> match cli.execute(Invoke(command, context)) {
-      Ok(_) -> 0
-      Err(message) -> {
-        Stderr.eprint("error: #{message}")
-        1
+    # A negative count is a usage error, as km's unsigned options make it;
+    # a command that fails is reported as `error: ...` too, with exit code 1.
+    Ok(Invoke(command, context)) -> match negative_count(context) {
+      Some(error) -> {
+        Stderr.eprint("error: #{error}")
+        USAGE_ERROR
+      }
+      None -> match cli.execute(Invoke(command, context)) {
+        Ok(_) -> 0
+        Err(message) -> {
+          Stderr.eprint("error: #{message}")
+          1
+        }
       }
     }
     Ok(_) -> cli.run_argv(application(), argv)
   }
+
+# The options km reads as counts: clap rejects a negative value for one,
+# which ahu.cli reads as any other integer.
+const COUNTS : [String] = ["top", "max-lines", "max-params"]
+
+#[doc("km's usage error for the first count option given a negative value, when one is.")]
+pub fn negative_count(c: cli.Context) : Option[String] =
+  COUNTS
+    || (name => match cli.integer(c, name) {
+      Some(n) if n < 0 -> [
+        "invalid value '#{n}' for '--#{name} <#{string.to_upper(string.replace(name, "-", "_"))}>': invalid digit found in string"
+      ]
+      _ -> []
+    })
+    |> list.head

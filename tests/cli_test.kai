@@ -52,6 +52,15 @@ test "a command that fails is reported as km reports it: `error:` and exit code 
     ]
 }
 
+test "a negative count is a usage error, as km's unsigned options make it" {
+  let r = quiet(["smells", "--max-lines", "-1", "fixtures/empty"])
+  assert r.code == cli.USAGE_ERROR
+  assert r.err
+    == ["error: invalid value '-1' for '--max-lines <MAX_LINES>': invalid digit found in string"]
+  assert quiet(["smells", "--max-params=-3", "fixtures/empty"]).code == cli.USAGE_ERROR
+  assert quiet(["smells", "--top", "-1", "fixtures/empty"]).code == cli.USAGE_ERROR
+}
+
 test "smells: a count of zero is a value, and --files excludes --since-ref" {
   let r = quiet(["smells", "--top", "0", "--max-lines", "0", "--max-params", "0", "fixtures/empty"])
   assert r.code == 0
