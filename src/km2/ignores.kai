@@ -7,8 +7,8 @@
 import fs.file
 import os.env
 import path
-import km2.gitignore
-import km2.gitignore.{Matcher, Verdict, Ignored, Whitelisted, Unmatched}
+import ahu.ignore
+import ahu.ignore.{Matcher, Verdict, Ignored, Whitelisted, Unmatched}
 
 #[doc("The ignore files of one directory.")]
 pub type Frame = {
@@ -23,8 +23,8 @@ pub type Frame = {
 
 fn read_matcher(dir: String, name: String) : Matcher / File =
   match file.read(path.join(dir, name)) {
-    Ok(text) -> gitignore.parse(dir, text)
-    Err(_) -> gitignore.empty(dir)
+    Ok(text) -> ignore.parse(dir, text)
+    Err(_) -> ignore.parse(dir, "")
   }
 
 #[doc("The ignore files a directory holds.")]
@@ -35,7 +35,7 @@ pub fn frame(dir: String, above: Bool) : Frame / File {
     above: above,
     ignore: read_matcher(dir, ".ignore"),
     git: read_matcher(dir, ".gitignore"),
-    exclude: if has_git { read_matcher(dir, ".git/info/exclude") } else { gitignore.empty(dir) },
+    exclude: if has_git { read_matcher(dir, ".git/info/exclude") } else { ignore.parse(dir, "") },
     has_git: has_git
   }
 }
@@ -46,7 +46,7 @@ pub type Stack = { frames: [Frame], global: Matcher, root: String, absolute_root
 type Seen = { ignore: Verdict, git: Verdict, exclude: Verdict, saw_git: Bool }
 
 fn first(v: Verdict, m: Matcher, p: String, is_dir: Bool) : Verdict =
-  if v == Unmatched { gitignore.matched(m, p, is_dir) } else { v }
+  if v == Unmatched { ignore.matched(m, p, is_dir) } else { v }
 
 fn absolute_of(s: Stack, p: String) : String {
   let base = if s.root == "." { "./" } else { s.root ++ "/" }
@@ -57,7 +57,7 @@ fn absolute_of(s: Stack, p: String) : String {
 }
 
 fn has_rules(f: Frame) : Bool =
-  not (gitignore.is_empty(f.ignore) and gitignore.is_empty(f.git) and gitignore.is_empty(f.exclude))
+  not (ignore.is_empty(f.ignore) and ignore.is_empty(f.git) and ignore.is_empty(f.exclude))
 
 fn step(s: Stack, p: String, is_dir: Bool, any_git: Bool, seen: Seen, f: Frame) : Seen {
   let candidate = if f.above and has_rules(f) { absolute_of(s, p) } else { p }
@@ -79,7 +79,7 @@ pub fn ignored(s: Stack, p: String, is_dir: Bool) : Bool {
   let any_git = list.any(s.frames, f => f.has_git)
   let start = Seen { ignore: Unmatched, git: Unmatched, exclude: Unmatched, saw_git: false }
   let seen = s.frames |> list.foldl(start, (acc, f) => step(s, p, is_dir, any_git, acc, f))
-  let global = if any_git { gitignore.matched(s.global, p, is_dir) } else { Unmatched }
+  let global = if any_git { ignore.matched(s.global, p, is_dir) } else { Unmatched }
   let verdict = [seen.ignore, seen.git, seen.exclude, global] |> list.find(v => v != Unmatched)
   verdict == Some(Ignored)
 }
@@ -147,10 +147,10 @@ fn global_path() : Option[String] / File + Env {
 
 fn global_matcher() : Matcher / File + Env = match global_path() {
   Some(p) -> match file.read(p) {
-    Ok(text) -> gitignore.parse("", text)
-    Err(_) -> gitignore.empty("")
+    Ok(text) -> ignore.parse("", text)
+    Err(_) -> ignore.parse("", "")
   }
-  None -> gitignore.empty("")
+  None -> ignore.parse("", "")
 }
 
 fn up_of(p: String) : String {
