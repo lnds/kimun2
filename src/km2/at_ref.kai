@@ -17,12 +17,29 @@ fn commit_of(repo: git.Repo, git_ref: String) : Result[String, String] / Process
     None -> Err(not_found(git_ref))
   }
 
-#[doc("Whether the tree of `git_ref` records a submodule (a gitlink) under the path analyzed; `Err` is km's message for a ref that does not resolve to a commit.")]
+#[doc("Whether a submodule at `link`, from the root of the repository, is under the path analyzed `prefix`, is it, or contains it.")]
+pub fn touches(prefix: String, link: String) : Bool =
+  prefix == ""
+    or link == prefix
+    or string.starts_with(link, prefix ++ "/")
+    or string.starts_with(prefix, link ++ "/")
+
+# The gitlinks of a `ls-tree -r -z --full-tree` listing: entries end in
+# NUL, each `<mode> <type> <object>\t<path>`.
+fn gitlinks(listing: String) : [String] =
+  string.split(listing, "\u{0}")
+    || (entry => match string.split_once(entry, "\t") {
+      Some((head, link)) if string.starts_with(head, "160000 ") -> [link]
+      _ -> []
+    })
+
+#[doc("Whether the tree of `git_ref` records a submodule (a gitlink) under the path analyzed or containing it; `Err` is km's message for a ref that does not resolve to a commit, or the reason the tree could not be listed.")]
 pub fn holds_submodule(repo: git.Repo, git_ref: String) : Result[Bool, String] / Process {
   let commit = commit_of(repo, git_ref)!
-  let under = if repo.prefix == "" { [] } else { ["--", repo.prefix] }
-  let listing = git.run(["-C", repo.work_tree, "ls-tree", "-r", commit, ...under]) ?? ""
-  Ok(list.any(string.lines(listing), l => string.starts_with(l, "160000 ")))
+  match git.run(["-C", repo.work_tree, "ls-tree", "-r", "-z", "--full-tree", commit]) {
+    None -> Err("cannot list the tree of #{git_ref}")
+    Some(listing) -> Ok(list.any(gitlinks(listing), l => touches(repo.prefix, l)))
+  }
 }
 
 fn temporary() : Result[String, String] / File + Env + Process =

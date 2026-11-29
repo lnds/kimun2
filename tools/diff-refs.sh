@@ -24,7 +24,7 @@ BODY='fn process() {
     cleanup();
 }'
 
-git_q() { git -c user.email=t@example.com -c user.name=t -c commit.gpgsign=false \
+git_q() { git --literal-pathspecs -c user.email=t@example.com -c user.name=t -c commit.gpgsign=false \
   -c protocol.file.allow=always "$@" > /dev/null 2>&1; }
 
 # A repository at $1 with one copy of the block in lib/a.rs and other code.
@@ -142,6 +142,47 @@ error: quality gate failed: duplication increased from 21.88% to 41.18% vs HEAD~
 exit 1" "dups dup:41.2% lines:7 groups:1
 $REFUSED
 exit 1" dups --format short --fail-on-increase HEAD~1
+
+# A ref whose submodule contains the path analyzed: `lib` was a submodule,
+# then removed, then a directory of the tree's own; and a submodule under
+# a directory named `:dir`, which a pathspec would read as magic.
+for reads in true false; do
+  r=$TMP/contains-$reads
+  mkdir -p "$r/src"; git_q init -q "$r"
+  printf '%s\n' "$BODY" > "$r/src/a.rs"
+  printf '[walk]\nsubmodules = %s\n' "$reads" > "$r/.kimun.toml"
+  git_q -C "$r" submodule add -q "$o" lib; commit "$r" one
+  git_q -C "$r" rm -q lib; commit "$r" two
+  mkdir -p "$r/lib/deep"
+  printf '%s\n' "$BODY" > "$r/lib/deep/x.rs"; printf '%s\n' "$BODY" > "$r/lib/deep/y.rs"
+  commit "$r" three
+  git_q clone -q "$r" "$TMP/contains-$reads-clone"
+  c=$TMP/colon-$reads
+  mkdir -p "$c/:dir/own"; git_q init -q "$c"
+  printf '%s\n' "$BODY" > "$c/:dir/own/a.rs"; printf '%s\n' "$BODY" > "$c/:dir/own/b.rs"
+  printf '[walk]\nsubmodules = %s\n' "$reads" > "$c/.kimun.toml"
+  git_q -C "$c" submodule add -q "$o" ":dir/lib"; commit "$c" one
+  git_q -C "$c" rm -q ":dir/lib"; commit "$c" two
+done
+compare "$TMP/contains-false-clone" dups --format short --fail-on-increase HEAD~2 lib/deep
+compare "$TMP/contains-false" dups --format short --fail-on-increase HEAD~2 lib/deep
+compare "$TMP/colon-false" dups --format short --fail-on-increase HEAD~1 ./:dir
+differ "$TMP/contains-true-clone" "dups dup:50.0% lines:7 groups:1
+error: the path analyzed lies in submodule lib, which HEAD~2 cannot read: it was moved or removed since, and git keeps no repository for it
+exit 1" "dups dup:50.0% lines:7 groups:1
+$REFUSED
+exit 1" dups --format short --fail-on-increase HEAD~2 lib/deep
+differ "$TMP/contains-true" "dups dup:50.0% lines:7 groups:1
+warning: <ref>/lib/deep: IO error for operation on <ref>/lib/deep: No such file or directory (os error 2)
+error: quality gate failed: duplication increased from 0.00% to 50.00% vs HEAD~2
+exit 1" "dups dup:50.0% lines:7 groups:1
+$REFUSED
+exit 1" dups --format short --fail-on-increase HEAD~2 lib/deep
+differ "$TMP/colon-true" "dups dup:50.0% lines:7 groups:1
+error: quality gate failed: duplication increased from 22.95% to 50.00% vs HEAD~1
+exit 1" "dups dup:50.0% lines:7 groups:1
+$REFUSED
+exit 1" dups --format short --fail-on-increase HEAD~1 ./:dir
 
 # [walk] submodules = true reads nested repositories in the working tree.
 r=$TMP/submodule

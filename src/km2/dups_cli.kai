@@ -128,7 +128,7 @@ fn no_increase(w: Common, cfg: Config, s: Settings, git_ref: String, now: Metric
   }
 }
 
-#[doc("Why `--fail-on-increase` refuses to run when `[walk] submodules = true` and the working tree holds a nested repository or the ref records a submodule under the path analyzed: km reads each submodule at the ref, which km2 does not yet.")]
+#[doc("Why `--fail-on-increase` refuses to run when `[walk] submodules = true` and the working tree holds a nested repository or the ref records a submodule under the path analyzed or containing it: km reads each submodule at the ref, which km2 does not yet.")]
 pub const NO_SUBMODULES_AT_REF : String =
   "--fail-on-increase does not read submodules at a ref yet: run it with [walk] submodules = false"
 

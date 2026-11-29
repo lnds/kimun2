@@ -1,8 +1,20 @@
 import fs.dir
 import fs.file
 import path
+import km2.at_ref
 import km2.cli
 import km2.git
+
+test "a submodule counts when it is under the path analyzed, is it, or contains it" {
+  assert at_ref.touches("", "vendor/x")
+  assert at_ref.touches("lib", "lib")
+  assert at_ref.touches("src", "src/vendor/x")
+  assert at_ref.touches("lib/deep", "lib")
+  assert at_ref.touches(":dir", ":dir/lib")
+  assert not at_ref.touches("lib", "library")
+  assert not at_ref.touches("library", "lib")
+  assert not at_ref.touches("src", "vendor/x")
+}
 
 const BLOCK : String =
   "fn process() {\n    let x = read();\n    let y = transform(x);\n    write(y);\n    log(\"done\");\n    cleanup();\n}\n"
