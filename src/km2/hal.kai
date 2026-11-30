@@ -27,26 +27,52 @@ pub type FileHal = {
 # Whether each row is a code line, indexed by row.
 fn code_rows(kinds: [LineKind]) : Array[Bool] = array.from(kinds | (k => k == Code))
 
-fn on_code(caps: [Capture], code: Array[Bool]) : [Capture] {
+# The distinct texts and the count of the operators and of the operands,
+# kept as the captures are read, so no list of texts is built.
+type Tally = {
+  operators: Set[String],
+  operands: Set[String],
+  total_operators: Int,
+  total_operands: Int
+}
+
+const NO_TALLY : Tally =
+  Tally { operators: set.empty(), operands: set.empty(), total_operators: 0, total_operands: 0 }
+
+fn counted(t: Tally, name: String, text: String) : Tally = match name {
+  "operator" ->
+    Tally { ...t, operators: set.insert(t.operators, text), total_operators: t.total_operators + 1 }
+  "operand" ->
+    Tally { ...t, operands: set.insert(t.operands, text), total_operands: t.total_operands + 1 }
+  _ -> t
+}
+
+# The spans each `@skip` capture cancels: the operator or operand taken at
+# the same node is not counted.
+fn skipped(caps: [Capture]) : Set[(Int, Int)] =
+  caps
+    |> list.foldl(
+      set.empty(),
+      (acc, c) => if c.name == "skip" { set.insert(acc, (c.from, c.to)) } else { acc }
+    )
+
+# The operators and operands on code lines, in one pass over the captures.
+fn tally(caps: [Capture], src: String, code: Array[Bool]) : Tally {
   let n = array_length(code)
-  caps |? (c => c.row < n and code[c.row])
+  let skip = skipped(caps)
+  let none_skipped = set.size(skip) == 0
+  caps
+    |> list.foldl(
+      NO_TALLY,
+      (t, c) => if c.row < n
+        and code[c.row]
+        and (none_skipped or (not set.contains(skip, (c.from, c.to)))) {
+        counted(t, c.name, string.slice(src, c.from, c.to - c.from))
+      } else {
+        t
+      }
+    )
 }
-
-# The operators and operands left once each `@skip` capture cancels the
-# one taken at its node.
-fn unskipped(caps: [Capture]) : [Capture] {
-  let skipped = set.from(caps |? (c => c.name == "skip") | (c => (c.from, c.to)))
-  if set.size(skipped) == 0 {
-    caps
-  } else {
-    caps |? (c => not set.contains(skipped, (c.from, c.to)))
-  }
-}
-
-fn text_of(src: String, c: Capture) : String = string.slice(src, c.from, c.to - c.from)
-
-fn texts(caps: [Capture], src: String, name: String) : [String] =
-  caps |? (c => c.name == name) | (c => text_of(src, c))
 
 fn real(n: Int) : Real = int_to_real(n)
 
@@ -54,13 +80,23 @@ fn real(n: Int) : Real = int_to_real(n)
 pub fn measures(path: String, language: String, operators: [String], operands: [String]) : Option[
   FileHal
 ] {
-  let n1 = set.size(set.from(operators))
-  let n2 = set.size(set.from(operands))
+  let t = Tally {
+    operators: set.from(operators),
+    operands: set.from(operands),
+    total_operators: list.length(operators),
+    total_operands: list.length(operands)
+  }
+  from_tally(path, language, t)
+}
+
+fn from_tally(path: String, language: String, t: Tally) : Option[FileHal] {
+  let n1 = set.size(t.operators)
+  let n2 = set.size(t.operands)
   if n1 == 0 or n2 == 0 {
     None
   } else {
-    let big_n1 = list.length(operators)
-    let big_n2 = list.length(operands)
+    let big_n1 = t.total_operators
+    let big_n2 = t.total_operands
     let volume = real(big_n1 + big_n2) * real_log2(real(n1 + n2))
     let difficulty = real(n1) / 2.0 * (real(big_n2) / real(n2))
     let effort = difficulty * volume
@@ -92,6 +128,5 @@ pub fn analyze(
 ) : Option[
   FileHal
 ] {
-  let kept = on_code(unskipped(caps), code_rows(kinds))
-  measures(path, language, texts(kept, src, "operator"), texts(kept, src, "operand"))
+  from_tally(path, language, tally(caps, src, code_rows(kinds)))
 }
