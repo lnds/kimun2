@@ -7,8 +7,8 @@ import fs.dir
 import fs.dir.{DirEntry, EntryDir, EntryFile}
 import fs.file
 import path
-import km2.ignores
-import km2.ignores.{Stack}
+import ahu.ignore
+import ahu.ignore.{Stack}
 import km2.selection
 import km2.selection.{Filter}
 
@@ -19,8 +19,8 @@ fn strip_trailing_slash(p: String) : String =
     p
   }
 
-# The root's real path, through symbolic links and `..`, where ancestors'
-# ignore files are looked up.
+# The root's real path, through symbolic links and `..`, from which the
+# repository holding the root is looked for.
 fn real(root: String) : String / File = ok(file.canonicalize(root)) ?? root
 
 #[doc("A directory a walk could not read, and the reason the OS gave.")]
@@ -64,7 +64,7 @@ fn enter(w: Walk, p: String, stack: Stack, in_repo: Bool, acc: Walked) : Walked 
   if git and in_repo and (not w.filter.submodules) {
     Walked { ...acc, nested: [selection.relative(w.root, p), ...acc.nested] }
   } else {
-    visit_dir(w, p, ignores.enter(stack, p), in_repo or git, acc)
+    visit_dir(w, p, ignore.enter(stack, p), in_repo or git, acc)
   }
 }
 
@@ -81,14 +81,14 @@ fn visit(
   match e.kind {
     EntryDir ->
       if selection.excludes_dir(w.filter, w.exclude_tests, e.name)
-        or ignores.ignored(stack, p, true)
+        or ignore.ignored(stack, p, true)
         or list.contains(w.filter.left_out, selection.relative(w.root, p)) {
         acc
       } else {
         enter(w, p, stack, in_repo, acc)
       }
     EntryFile ->
-      if ignores.ignored(stack, p, false)
+      if ignore.ignored(stack, p, false)
         or selection.excludes_file(w.filter, w.root, w.exclude_tests, p) {
         acc
       } else {
@@ -114,7 +114,7 @@ pub fn files(root: String, exclude_tests: Bool, filter: Filter) : Walked / File 
     let found = visit_dir(
       w,
       r,
-      ignores.at_root(r, real_root),
+      ignore.at_root(r),
       in_repository(real_root),
       Walked { files: [], errors: [], nested: [] }
     )
