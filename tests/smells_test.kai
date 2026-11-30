@@ -26,7 +26,9 @@ fn analyzed(name: String, grammar: String, limits: Limits) : [Smell] / File + Ff
       texts: texts,
       kinds: kinds,
       excluded: if spec.name == "Rust" { rust_tests.test_blocks(src) } else { [] },
-      caps: syntax.with_trees([(grammar, "smells")], () => Trees.captures(grammar, "smells", src))
+      caps: syntax.listed(
+        syntax.with_trees([(grammar, "smells")], () => Trees.captures(grammar, "smells", src))
+      )
     }
     match smells.analyze(name, spec.name, read, limits) {
       Some(f) -> f.smells

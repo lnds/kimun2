@@ -13,7 +13,7 @@ import km2.git
 import km2.history_report
 import km2.indent
 import km2.rust_tests
-import km2.syntax.{Trees}
+import km2.syntax.{Trees, listed}
 import km2.tree_walk
 import km2.tree_walk.{Parsed}
 import km2.walk_cli
@@ -30,7 +30,7 @@ pub fn shown(w: Common, repo: Option[git.Repo], p: Parsed) : String =
   indent.shown(repo, w.root, p.source.path)
 
 fn of_text(w: Common, repo: Option[git.Repo], p: Parsed) : [FileCycom] / Trees {
-  let caps = Trees.captures(p.grammar, QUERY, p.src)
+  let caps = listed(Trees.captures(p.grammar, QUERY, p.src))
   match cycom.analyze(shown(w, repo, p), p.spec.name, p.src, tests_left_out(w, p), caps) {
     Some(f) -> [f]
     None -> []

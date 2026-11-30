@@ -4,7 +4,7 @@ import km2.syntax.{Trees}
 fn names_of(grammar: String, src: String) : [(String, Int)] / Ffi =
   syntax.with_trees(
     [(grammar, "cycom")],
-    () => (Trees.captures(grammar, "cycom", src) | (c => (c.name, c.row)))
+    () => (syntax.listed(Trees.captures(grammar, "cycom", src)) | (c => (c.name, c.row)))
   )
 
 test "a query's captures come back named, with their rows" {

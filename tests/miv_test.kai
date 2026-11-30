@@ -14,7 +14,7 @@ import km2.syntax.{Trees}
 
 const DIR : String = "fixtures"
 
-fn captured(grammar: String, src: String) : [[syntax.Capture]] / Ffi =
+fn captured(grammar: String, src: String) : [syntax.Captures] / Ffi =
   syntax.with_trees(
     mi.QUERIES | (q => (grammar, q)),
     () => Trees.captures_each(grammar, mi.QUERIES, src)
@@ -33,7 +33,7 @@ fn measured(name: String, grammar: String, exclude_tests: Bool) : Option[FileMiv
             kinds: kinds,
             tests: tests,
             tokens: tokens,
-            branches: branches
+            branches: syntax.listed(branches)
           })
         _ -> None
       }

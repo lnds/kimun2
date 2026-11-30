@@ -13,7 +13,9 @@ fn measured(name: String, grammar: String) : [(String, Int, Int)] / File + Ffi =
 ) {
   (Ok(src), Some(spec)) -> {
     let tests = if spec.name == "Rust" { rust_tests.test_blocks(src) } else { [] }
-    let caps = syntax.with_trees([(grammar, "cycom")], () => Trees.captures(grammar, "cycom", src))
+    let caps = syntax.listed(
+      syntax.with_trees([(grammar, "cycom")], () => Trees.captures(grammar, "cycom", src))
+    )
     match cycom.analyze(name, spec.name, src, tests, caps) {
       Some(f) -> f.functions | (g => (g.name, g.start_line, g.complexity))
       None -> []

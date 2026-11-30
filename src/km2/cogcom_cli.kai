@@ -8,7 +8,7 @@ import km2.cogcom_report
 import km2.cycom.{FileCycom}
 import km2.cycom_cli
 import km2.git
-import km2.syntax.{Trees}
+import km2.syntax.{Trees, listed}
 import km2.tree_walk.{Parsed}
 import km2.walk_cli.{Common}
 
@@ -19,7 +19,14 @@ fn of_text(w: Common, repo: Option[git.Repo], p: Parsed) : [FileCycom] / Trees =
     [functions, increments] -> {
       let path = cycom_cli.shown(w, repo, p)
       let tests = cycom_cli.tests_left_out(w, p)
-      let read = cogcom.analyze(path, p.spec.name, p.src, tests, functions, increments)
+      let read = cogcom.analyze(
+        path,
+        p.spec.name,
+        p.src,
+        tests,
+        listed(functions),
+        listed(increments)
+      )
       (read |> option.map(f => [f])) ?? []
     }
     _ -> []
