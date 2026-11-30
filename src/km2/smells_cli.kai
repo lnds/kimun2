@@ -21,7 +21,7 @@ import km2.smells
 import km2.smells.{Limits}
 import km2.smells_report
 import km2.sources.{Source}
-import km2.syntax.{Trees}
+import km2.syntax.{Trees, listed}
 import km2.tree_walk
 import km2.tree_walk.{Parsed}
 import km2.walk_cli
@@ -30,7 +30,7 @@ import km2.walk_cli.{Common}
 const QUERY : String = "smells"
 
 fn of_text(w: Common, limits: Limits, shown: String, p: Parsed) : [FileSmells] / Trees {
-  let caps = Trees.captures(p.grammar, QUERY, p.src)
+  let caps = listed(Trees.captures(p.grammar, QUERY, p.src))
   let (texts, kinds) = indent.classified(p.spec, p.src, w.exclude_tests)
   let read = smells.Read {
     src: p.src,

@@ -3,17 +3,39 @@
 # handles behind them live inside the `with_trees` handler and never
 # leave it.
 
+import collections.vec
 import km2.queries
 import km2.ts
 
 #[doc("A node a query captured: the capture's name, the node's first row and its byte range.")]
 pub type Capture = { name: String, row: Int, from: Int, to: Int }
 
+#[doc("A node a query captured, with the capture named by its id in the query: all scalars, so a `Vec` of them stores each in place.")]
+pub type Spot = { id: Int, row: Int, from: Int, to: Int }
+
+#[doc("The captures of one query over one source, in the order tree-sitter gives them, and the query's capture names by id.")]
+pub type Captures = { names: [String], spots: Vec[Spot] }
+
 #[doc("Parsed sources, answered by `with_trees`.")]
 pub effect Trees {
-  captures(grammar: String, query: String, src: String) : [Capture]
-  captures_each(grammar: String, queries: [String], src: String) : [[Capture]]
+  captures(grammar: String, query: String, src: String) : Captures
+  captures_each(grammar: String, queries: [String], src: String) : [Captures]
 }
+
+#[doc("No captures.")]
+pub const NO_CAPTURES : Captures = Captures { names: [], spots: vec.empty() }
+
+#[doc("The id of the capture called `name`, or -1 when the query has none.")]
+pub fn id_of(cs: Captures, name: String) : Int = list.index_of(cs.names, n => n == name) ?? (-1)
+
+fn named(cs: Captures, s: Spot) : Capture =
+  Capture { name: list.nth(cs.names, s.id) ?? "", row: s.row, from: s.from, to: s.to }
+
+fn listed_from(cs: Captures, k: Int, acc: [Capture]) : [Capture] =
+  if k < 0 { acc } else { listed_from(cs, k - 1, [named(cs, vec_get(cs.spots, k)), ...acc]) }
+
+#[doc("The captures as a list of named captures, in order: for a query that captures few nodes.")]
+pub fn listed(cs: Captures) : [Capture] = listed_from(cs, vec_length(cs.spots) - 1, [])
 
 #[doc("The grammar km2 parses a language with, by the language's name, when it vendors one.")]
 pub fn grammar_of(language: String) : Option[String] = match language {
@@ -41,17 +63,17 @@ fn compiled(wanted: (String, String)) : Compiled / Ffi {
   }
 }
 
-fn found(d: ts.Doc, names: [String], k: Int, acc: [Capture]) : [Capture] / Ffi =
-  if k < 0 {
+fn found(d: ts.Doc, total: Int, k: Int, acc: Vec[Spot]) : Vec[Spot] / Ffi =
+  if k >= total {
     acc
   } else {
-    let c = Capture {
-      name: list.nth(names, ts.capture_id(d, k)) ?? "",
+    let s = Spot {
+      id: ts.capture_id(d, k),
       row: ts.capture_start_row(d, k),
       from: ts.capture_start_byte(d, k),
       to: ts.capture_end_byte(d, k)
     }
-    found(d, names, k - 1, [c, ...acc])
+    found(d, total, k + 1, vec.push(acc, s))
   }
 
 effect Parsed {
@@ -60,10 +82,11 @@ effect Parsed {
 
 # The captures of one source for each query, from one parse; its tree
 # freed on every way out.
-fn parsed(grammar: String, queries: [Compiled], src: String) : [[Capture]] / Ffi =
+fn parsed(grammar: String, queries: [Compiled], src: String) : [Captures] / Ffi =
   handle {
     let d = Parsed.doc()
-    queries | (c => found(d, c.names, ts.run(d, c.query) - 1, []))
+    queries
+      | (c => Captures { names: c.names, spots: found(d, ts.run(d, c.query), 0, vec.empty()) })
   } with Parsed {
     initially {
       ts.parse(grammar, src)
@@ -79,30 +102,50 @@ fn lookup(all: [Compiled], grammar: String, query_name: String) : [Compiled] =
   all |? (c => c.grammar == grammar and c.query_name == query_name) |> list.take(1)
 
 # A source is parsed only when every query asked of it was compiled.
-fn each(all: [Compiled], grammar: String, queries: [String], src: String) : [[Capture]] / Ffi {
+fn each(all: [Compiled], grammar: String, queries: [String], src: String) : [Captures] / Ffi {
   let wanted = queries || (q => lookup(all, grammar, q))
   if list.length(wanted) == list.length(queries) {
     parsed(grammar, wanted, src)
   } else {
-    list.repeat([], list.length(queries))
+    list.repeat(NO_CAPTURES, list.length(queries))
   }
 }
 
 fn free_all(all: [Compiled]) : Unit / Ffi = all |! (c => ts.query_free(c.query))
 
-#[doc("Runs `body` with `Trees` answered by tree-sitter: each `(grammar, query)` pair is compiled once and freed when `body` is done; a pair not compiled captures nothing. `captures_each` answers several queries from one parse, in their order.")]
-pub fn with_trees[r, e](wanted: [(String, String)], body: () -> r / Trees + e) : r / Ffi + e =
+#[doc("Compiled queries, shared by the fibers that parse with them: a query is only read once compiled, and each run uses a cursor of its own.")]
+pub type Queries = { priv all: [Compiled] }
+
+effect Held {
+  held() : [Compiled]
+}
+
+#[doc("Runs `body` with each `(grammar, query)` pair compiled once, and frees them when `body` is done, on every way out.")]
+pub fn with_queries[r, e](wanted: [(String, String)], body: (Queries) -> r / e) : r / Ffi + e =
   handle {
-    body()
-  } with Trees {
+    body(Queries { all: Held.held() })
+  } with Held {
     initially {
       wanted | compiled
     }
     finally {
       free_all(state)
     }
-    captures(grammar, query, src, resume) ->
-      resume(list.head(each(state, grammar, [query], src)) ?? [])
-    captures_each(grammar, queries, src, resume) -> resume(each(state, grammar, queries, src))
+    held(resume) -> resume(state)
     return(x) -> x
   }
+
+#[doc("Runs `body` with `Trees` answered by tree-sitter from queries already compiled; a pair not compiled captures nothing. `captures_each` answers several queries from one parse, in their order.")]
+pub fn answering[r, e](qs: Queries, body: () -> r / Trees + e) : r / Ffi + e =
+  handle {
+    body()
+  } with Trees {
+    captures(grammar, query, src, resume) ->
+      resume(list.head(each(qs.all, grammar, [query], src)) ?? NO_CAPTURES)
+    captures_each(grammar, queries, src, resume) -> resume(each(qs.all, grammar, queries, src))
+    return(x) -> x
+  }
+
+#[doc("Runs `body` with `Trees` answered by tree-sitter: each `(grammar, query)` pair is compiled once and freed when `body` is done; see `answering`.")]
+pub fn with_trees[r, e](wanted: [(String, String)], body: () -> r / Trees + e) : r / Ffi + e =
+  with_queries(wanted, qs => answering(qs, body))

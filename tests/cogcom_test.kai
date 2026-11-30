@@ -24,8 +24,8 @@ fn measured(path: String, grammar: String) : [(String, Int, Int)] / File + Ffi =
         spec.name,
         src,
         tests,
-        functions,
-        increments
+        syntax.listed(functions),
+        syntax.listed(increments)
       ) {
         Some(f) -> f.functions | (g => (g.name, g.start_line, g.complexity))
         None -> []

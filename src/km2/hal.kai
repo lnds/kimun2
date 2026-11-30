@@ -5,7 +5,9 @@
 import array
 import collections.set
 import km2.lines.{LineKind, Code}
-import km2.syntax.{Capture}
+import collections.vec
+import km2.syntax
+import km2.syntax.{Captures, Spot}
 
 #[doc("A file's Halstead counts and the measures derived from them.")]
 pub type FileHal = {
@@ -39,39 +41,49 @@ type Tally = {
 const NO_TALLY : Tally =
   Tally { operators: set.empty(), operands: set.empty(), total_operators: 0, total_operands: 0 }
 
-fn counted(t: Tally, name: String, text: String) : Tally = match name {
-  "operator" ->
+# The capture ids `tally` tells apart.
+type Ids = { operator: Int, operand: Int, skip: Int }
+
+fn counted(t: Tally, ids: Ids, s: Spot, text: String) : Tally =
+  if s.id == ids.operator {
     Tally { ...t, operators: set.insert(t.operators, text), total_operators: t.total_operators + 1 }
-  "operand" ->
+  } else if s.id == ids.operand {
     Tally { ...t, operands: set.insert(t.operands, text), total_operands: t.total_operands + 1 }
-  _ -> t
-}
+  } else {
+    t
+  }
 
 # The spans each `@skip` capture cancels: the operator or operand taken at
 # the same node is not counted.
-fn skipped(caps: [Capture]) : Set[(Int, Int)] =
-  caps
-    |> list.foldl(
-      set.empty(),
-      (acc, c) => if c.name == "skip" { set.insert(acc, (c.from, c.to)) } else { acc }
-    )
+fn skipped(cs: Captures, skip: Int) : Set[(Int, Int)] =
+  vec.foldl(
+    cs.spots,
+    set.empty(),
+    (acc, s) => if s.id == skip { set.insert(acc, (s.from, s.to)) } else { acc }
+  )
 
 # The operators and operands on code lines, in one pass over the captures.
-fn tally(caps: [Capture], src: String, code: Array[Bool]) : Tally {
+fn tally(cs: Captures, src: String, code: Array[Bool]) : Tally {
+  let ids = Ids {
+    operator: syntax.id_of(cs, "operator"),
+    operand: syntax.id_of(cs, "operand"),
+    skip: syntax.id_of(cs, "skip")
+  }
   let n = array_length(code)
-  let skip = skipped(caps)
+  let skip = skipped(cs, ids.skip)
   let none_skipped = set.size(skip) == 0
-  caps
-    |> list.foldl(
-      NO_TALLY,
-      (t, c) => if c.row < n
-        and code[c.row]
-        and (none_skipped or (not set.contains(skip, (c.from, c.to)))) {
-        counted(t, c.name, string.slice(src, c.from, c.to - c.from))
-      } else {
-        t
-      }
-    )
+  vec.foldl(
+    cs.spots,
+    NO_TALLY,
+    (t, s) => if s.row < n
+      and code[s.row]
+      and (s.id == ids.operator or s.id == ids.operand)
+      and (none_skipped or (not set.contains(skip, (s.from, s.to)))) {
+      counted(t, ids, s, string.slice(src, s.from, s.to - s.from))
+    } else {
+      t
+    }
+  )
 }
 
 fn real(n: Int) : Real = int_to_real(n)
@@ -120,7 +132,7 @@ fn from_tally(path: String, language: String, t: Tally) : Option[FileHal] {
 
 #[doc("A file's Halstead measures from its query captures, its source and the kind of each of its lines; none when it has no operator or no operand on a code line.")]
 pub fn analyze(
-  caps: [Capture],
+  caps: Captures,
   src: String,
   kinds: [LineKind],
   path: String,
