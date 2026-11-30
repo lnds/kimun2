@@ -6,6 +6,6 @@
 [[package]]
 name = "ahu"
 source = "github.com/kaikailang-org/ahu"
-ref = "v0.7.0"
-sha = "25f88415f019197e40f0e7ef5aa2addd28c2f779"
+ref = "v0.8.0"
+sha = "764a4f6b0c6fc399fc48856fb5489eee319a4a99"
 
