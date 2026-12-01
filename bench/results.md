@@ -4,6 +4,60 @@ Measured with `bench/compare.sh`: median wall time of 10 runs after 2 warm-ups, 
 
 Machine: Apple M3 Max, 16 cores. km 0.49.0. km2 0.1.0, single-threaded. Inputs: `kimun/src` at `ebba255` (Rust, 416 files, 2.7 MB), the kaikai 0.196.3 stdlib (96 files), and kaikai 0.196.3 `stdlib`, `examples`, `tests` and `stage2` (6,255 files, 5,847 distinct, intentional syntax errors included).
 
+## The tree commands after compiling queries once, compact captures and the tree-sitter query analysis cache, on kaikai 0.204.0
+
+Machine: Apple M3 Max, 16 cores, load average 4 to 5. km 0.53.0. km2 with two workers (the default). Time: median wall time of 11 runs after one warm-up. Memory: median peak RSS of 7 runs; a single run can peak higher when the two workers parse large files at once (up to 29 MB for `mi` and `miv` on cargo/src and plausible/lib). Inputs: `rust-lang/cargo` at `9b87fe4` (`src`, `--include-ext rs`), `phoenixframework/phoenix` at `37d3421` (`lib`, `--include-ext ex`), `plausible/analytics` at `e83d0ba` (`lib`, `--include-ext ex`), the kaikai stdlib at `0990eea3e` (`--include-ext kai`). Bold: over the 1.5× budget.
+
+| Command | Input | km ms | km2 ms | time | km MB | km2 MB | RSS |
+|---|---|--:|--:|--:|--:|--:|--:|
+| `cycom` | cargo/src | 382 | 314 | 0.82× | 14.9 | 18.6 | 1.25× |
+| `cycom` | phoenix/lib | 73 | 92 | 1.25× | 12.5 | 18.4 | 1.47× |
+| `cycom` | plausible/lib | 273 | 264 | 0.97× | 13.0 | 21.1 | **1.63×** |
+| `cycom` | kaikai stdlib | 73 | 88 | 1.20× | 12.6 | 15.5 | 1.22× |
+| `hal` | cargo/src | 579 | 531 | 0.92× | 14.4 | 21.8 | **1.51×** |
+| `hal` | phoenix/lib | 109 | 123 | 1.13× | 12.2 | 19.5 | **1.60×** |
+| `hal` | plausible/lib | 427 | 385 | 0.90× | 12.7 | 20.8 | **1.63×** |
+| `hal` | kaikai stdlib | 97 | 121 | 1.25× | 12.4 | 16.6 | 1.34× |
+| `mi` | cargo/src | 815 | 643 | 0.79× | 14.9 | 21.9 | 1.47× |
+| `mi` | phoenix/lib | 143 | 151 | 1.05× | 12.6 | 20.6 | **1.64×** |
+| `mi` | plausible/lib | 551 | 464 | 0.84× | 13.1 | 21.2 | **1.62×** |
+| `mi` | kaikai stdlib | 134 | 149 | 1.11× | 12.8 | 16.8 | 1.31× |
+| `miv` | cargo/src | 804 | 641 | 0.80× | 15.2 | 22.8 | 1.50× |
+| `miv` | phoenix/lib | 144 | 150 | 1.04× | 12.7 | 20.6 | **1.62×** |
+| `miv` | plausible/lib | 552 | 477 | 0.86× | 13.2 | 21.6 | **1.64×** |
+| `miv` | kaikai stdlib | 132 | 149 | 1.13× | 12.9 | 17.0 | 1.32× |
+| `cogcom` | cargo/src | 410 | 478 | 1.17× | 15.3 | 19.2 | 1.26× |
+| `cogcom` | phoenix/lib | 75 | 115 | **1.55×** | 12.6 | 19.0 | **1.51×** |
+| `cogcom` | plausible/lib | 290 | 355 | 1.23× | 13.2 | 21.4 | **1.63×** |
+| `cogcom` | kaikai stdlib | 85 | 119 | 1.40× | 12.6 | 16.1 | 1.27× |
+| `smells` | cargo/src | 367 | 526 | 1.43× | 14.8 | 20.7 | 1.39× |
+| `smells` | phoenix/lib | 69 | 126 | **1.84×** | 12.3 | 20.4 | **1.66×** |
+| `smells` | plausible/lib | 244 | 397 | **1.63×** | 13.0 | 21.2 | **1.63×** |
+| `smells` | kaikai stdlib | 75 | 130 | **1.72×** | 12.7 | 16.4 | 1.29× |
+
+What changed, against the numbers measured for each command below:
+
+- Each worker compiled every query it used, so a run compiled them twice, at once. Compiling a query costs as much memory as parsing a large file. The queries are now compiled once per run and shared: peak RSS of `hal` on cargo/src went from 29.4 MB to 21.7 MB, `mi` from 28.5 MB to 22.0 MB.
+- Captures come back as a `Vec` of all-scalar spots, and `hal` counts operators and operands in one pass instead of keeping four lists.
+- tree-sitter's `ts_query_new` analyses a query against the grammar's parse table, and the Elixir grammar has 6,890 states (Rust 3,825). `vendor/tree-sitter` is taken from a fork with the cache proposed in tree-sitter/tree-sitter#6112; `bench/ts-query/run.sh` measures it:
+
+  | Query | v0.27.2 | with the cache |
+  |---|--:|--:|
+  | Elixir `smells.scm` | 38.6 ms | 11.3 ms |
+  | Elixir `cycom.scm` | 29.6 ms | 10.5 ms |
+  | Elixir `cogcom.scm` | 18.2 ms | 7.8 ms |
+  | Elixir `hal.scm` | 4.5 ms | 4.8 ms |
+  | Rust `cogcom.scm` | 12.8 ms | 5.7 ms |
+
+  The captures of the four Elixir queries over 400 files of phoenix and plausible are the same with and without it.
+- `smells` reads declarations and plain code lines without copying them: 7.4 s to 6.5 s of CPU on ten copies of plausible/lib.
+
+What is still over budget, and why:
+
+- **Fixed cost of the Elixir queries.** Even with the cache, compiling the queries a command needs takes 10 to 25 ms, and km parses nothing. On a small input (phoenix/lib, 73 files, about 70 ms in km) that alone takes `cogcom` to the edge of the budget. On inputs of real size it is diluted.
+- **Memory on Elixir inputs, 1.5× to 1.66×.** Two workers each hold a parse of their own file; one worker would stay within budget and cost time. The Elixir trees are larger than Rust's for the same source.
+- **`smells` time, 1.43× to 1.84×.** What it costs above `cycom` (the same walk, reads and parse) is spread over the line view and its query (about 920 ms of CPU on ten copies of plausible/lib), magic numbers (575 ms), long functions (565 ms) and comments (520 ms): three passes over the lines, each with copies of their text. Merging them is the next change.
+
 ## `smells` over tree-sitter, Rust, Elixir and Kaikai, on kaikai 0.201.5 (out of budget on time and on memory)
 
 `bench/compare.sh` (median of 10 warm runs, peak RSS from `/usr/bin/time -l`), `km smells --include-ext rs`, `ex` or `kai` and the same for km2, on a machine under load (load average 4.0 to 5.1). km 0.53.0; km2 built with kaikai 0.201.5. Inputs as for `miv` below, except the kaikai stdlib, at `0990eea3e`, and km2's own `src` with this command in it: `lnds/kimun` at `8bb7886` (`src`), `rust-lang/cargo` at `9b87fe4` (`src`), `phoenixframework/phoenix` at `37d3421` (`lib`), `plausible/analytics` at `e83d0ba` (`lib`).
