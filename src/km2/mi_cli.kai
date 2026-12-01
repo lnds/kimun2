@@ -11,20 +11,21 @@ import km2.indent
 import km2.mi
 import km2.mi.{FileMi}
 import km2.mi_report
-import km2.syntax.{Capture, Trees}
+import km2.syntax
+import km2.syntax.{Captures, Trees}
 import km2.tree_walk
 import km2.tree_walk.{Parsed}
 import km2.walk_cli
 import km2.walk_cli.{Common}
 
-fn read(w: Common, p: Parsed, tokens: [Capture], branches: [Capture]) : mi.Read {
+fn read(w: Common, p: Parsed, tokens: Captures, branches: Captures) : mi.Read {
   let (_, kinds) = indent.classified(p.spec, p.src, w.exclude_tests)
   mi.Read {
     src: p.src,
     kinds: kinds,
     tests: cycom_cli.tests_left_out(w, p),
     tokens: tokens,
-    branches: branches
+    branches: syntax.listed(branches)
   }
 }
 

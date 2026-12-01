@@ -11,7 +11,7 @@ import km2.syntax.{Trees}
 
 const DIR : String = "fixtures/mi"
 
-fn captured(grammar: String, src: String) : [[syntax.Capture]] / Ffi =
+fn captured(grammar: String, src: String) : [syntax.Captures] / Ffi =
   syntax.with_trees(
     mi.QUERIES | (q => (grammar, q)),
     () => Trees.captures_each(grammar, mi.QUERIES, src)
@@ -30,7 +30,7 @@ fn measured(name: String, grammar: String, exclude_tests: Bool) : Option[FileMi]
             kinds: kinds,
             tests: tests,
             tokens: tokens,
-            branches: branches
+            branches: syntax.listed(branches)
           })
         _ -> None
       }
@@ -57,7 +57,8 @@ fn file_of(path: String, volume: Real, complexity: Int, loc: Int) : FileMi =
 
 test "one parse answers each query, in the order asked" {
   let src = "fn f(a: bool) -> i32 {\n    if a { 1 } else { 2 }\n}\n"
-  let names = captured("rust", src) | (caps => (caps | .name |> list.uniq |> list.sort))
+  let names =
+    captured("rust", src) | (caps => (syntax.listed(caps) | .name |> list.uniq |> list.sort))
   assert names == [["operand", "operator"], ["branch", "function", "item", "name"]]
 }
 
@@ -66,7 +67,7 @@ test "a query the grammar lacks leaves every query without captures" {
     [("rust", "hal")],
     () => Trees.captures_each("rust", ["hal", "nope"], "fn f() {}")
   )
-  assert found == [[], []]
+  assert (found | syntax.listed) == [[], []]
 }
 
 test "rust, elixir and kaikai: complexity, code lines and score as km reports them" {

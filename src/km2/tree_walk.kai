@@ -39,8 +39,8 @@ fn measure[r](
     }
   }
 
-# The grammars a part needs: compiling a query costs as much as parsing
-# a large file.
+# The grammars the files need: compiling a query costs as much as parsing
+# a large file, so it is done once per run.
 fn grammars(part: [Source], wanted: [String]) : [String] =
   part
     || (s => match grammar_for(s.spec.name, wanted) {
@@ -50,17 +50,15 @@ fn grammars(part: [Source], wanted: [String]) : [String] =
     |> list.uniq
 
 fn measured_part[r](
+  qs: syntax.Queries,
   wanted: [String],
   part: [Source],
   text: (String) -> Option[String] / File + Stderr,
   f: (Parsed) -> [r] / Trees
 ) : [r] / File + Stderr + Ffi =
-  syntax.with_trees(
-    grammars(part, wanted) || (g => (wanted | (q => (g, q)))),
-    () => (part || (s => measure(s, wanted, text, f)))
-  )
+  syntax.answering(qs, () => (part || (s => measure(s, wanted, text, f))))
 
-# Fibers that parse at once, each with its own queries.
+# Fibers that parse at once, sharing the queries compiled for the run.
 const PARTS : Int = 2
 
 fn parts(xs: [Source], size: Int, acc: [[Source]]) : [[Source]] =
@@ -92,9 +90,13 @@ pub fn measured_texts[r](
   f: (Parsed) -> [r] / Trees
 ) : [r] / File + Stderr + Ffi + Spawn {
   let size = (list.length(files) + PARTS - 1) / PARTS
-  nursery { n ->
-    let fibers = parts(files, if size > 0 { size } else { 1 }, [])
-      | (p => n.spawn(() => measured_part(wanted, p, text, f)))
-    fibers || (fb => n.await(fb))
-  }
+  let pairs = grammars(files, wanted) || (g => (wanted | (q => (g, q))))
+  syntax.with_queries(
+    pairs,
+    qs => nursery { n ->
+      let fibers = parts(files, if size > 0 { size } else { 1 }, [])
+        | (p => n.spawn(() => measured_part(qs, wanted, p, text, f)))
+      fibers || (fb => n.await(fb))
+    }
+  )
 }

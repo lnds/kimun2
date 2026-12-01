@@ -5,7 +5,9 @@
 import array
 import collections.set
 import km2.lines.{LineKind, Code}
-import km2.syntax.{Capture}
+import collections.vec
+import km2.syntax
+import km2.syntax.{Captures, Spot}
 
 #[doc("A file's Halstead counts and the measures derived from them.")]
 pub type FileHal = {
@@ -27,26 +29,62 @@ pub type FileHal = {
 # Whether each row is a code line, indexed by row.
 fn code_rows(kinds: [LineKind]) : Array[Bool] = array.from(kinds | (k => k == Code))
 
-fn on_code(caps: [Capture], code: Array[Bool]) : [Capture] {
-  let n = array_length(code)
-  caps |? (c => c.row < n and code[c.row])
+# The distinct texts and the count of the operators and of the operands,
+# kept as the captures are read, so no list of texts is built.
+type Tally = {
+  operators: Set[String],
+  operands: Set[String],
+  total_operators: Int,
+  total_operands: Int
 }
 
-# The operators and operands left once each `@skip` capture cancels the
-# one taken at its node.
-fn unskipped(caps: [Capture]) : [Capture] {
-  let skipped = set.from(caps |? (c => c.name == "skip") | (c => (c.from, c.to)))
-  if set.size(skipped) == 0 {
-    caps
+const NO_TALLY : Tally =
+  Tally { operators: set.empty(), operands: set.empty(), total_operators: 0, total_operands: 0 }
+
+# The capture ids `tally` tells apart.
+type Ids = { operator: Int, operand: Int, skip: Int }
+
+fn counted(t: Tally, ids: Ids, s: Spot, text: String) : Tally =
+  if s.id == ids.operator {
+    Tally { ...t, operators: set.insert(t.operators, text), total_operators: t.total_operators + 1 }
+  } else if s.id == ids.operand {
+    Tally { ...t, operands: set.insert(t.operands, text), total_operands: t.total_operands + 1 }
   } else {
-    caps |? (c => not set.contains(skipped, (c.from, c.to)))
+    t
   }
+
+# The spans each `@skip` capture cancels: the operator or operand taken at
+# the same node is not counted.
+fn skipped(cs: Captures, skip: Int) : Set[(Int, Int)] =
+  vec.foldl(
+    cs.spots,
+    set.empty(),
+    (acc, s) => if s.id == skip { set.insert(acc, (s.from, s.to)) } else { acc }
+  )
+
+# The operators and operands on code lines, in one pass over the captures.
+fn tally(cs: Captures, src: String, code: Array[Bool]) : Tally {
+  let ids = Ids {
+    operator: syntax.id_of(cs, "operator"),
+    operand: syntax.id_of(cs, "operand"),
+    skip: syntax.id_of(cs, "skip")
+  }
+  let n = array_length(code)
+  let skip = skipped(cs, ids.skip)
+  let none_skipped = set.size(skip) == 0
+  vec.foldl(
+    cs.spots,
+    NO_TALLY,
+    (t, s) => if s.row < n
+      and code[s.row]
+      and (s.id == ids.operator or s.id == ids.operand)
+      and (none_skipped or (not set.contains(skip, (s.from, s.to)))) {
+      counted(t, ids, s, string.slice(src, s.from, s.to - s.from))
+    } else {
+      t
+    }
+  )
 }
-
-fn text_of(src: String, c: Capture) : String = string.slice(src, c.from, c.to - c.from)
-
-fn texts(caps: [Capture], src: String, name: String) : [String] =
-  caps |? (c => c.name == name) | (c => text_of(src, c))
 
 fn real(n: Int) : Real = int_to_real(n)
 
@@ -54,13 +92,23 @@ fn real(n: Int) : Real = int_to_real(n)
 pub fn measures(path: String, language: String, operators: [String], operands: [String]) : Option[
   FileHal
 ] {
-  let n1 = set.size(set.from(operators))
-  let n2 = set.size(set.from(operands))
+  let t = Tally {
+    operators: set.from(operators),
+    operands: set.from(operands),
+    total_operators: list.length(operators),
+    total_operands: list.length(operands)
+  }
+  from_tally(path, language, t)
+}
+
+fn from_tally(path: String, language: String, t: Tally) : Option[FileHal] {
+  let n1 = set.size(t.operators)
+  let n2 = set.size(t.operands)
   if n1 == 0 or n2 == 0 {
     None
   } else {
-    let big_n1 = list.length(operators)
-    let big_n2 = list.length(operands)
+    let big_n1 = t.total_operators
+    let big_n2 = t.total_operands
     let volume = real(big_n1 + big_n2) * real_log2(real(n1 + n2))
     let difficulty = real(n1) / 2.0 * (real(big_n2) / real(n2))
     let effort = difficulty * volume
@@ -84,7 +132,7 @@ pub fn measures(path: String, language: String, operators: [String], operands: [
 
 #[doc("A file's Halstead measures from its query captures, its source and the kind of each of its lines; none when it has no operator or no operand on a code line.")]
 pub fn analyze(
-  caps: [Capture],
+  caps: Captures,
   src: String,
   kinds: [LineKind],
   path: String,
@@ -92,6 +140,5 @@ pub fn analyze(
 ) : Option[
   FileHal
 ] {
-  let kept = on_code(unskipped(caps), code_rows(kinds))
-  measures(path, language, texts(kept, src, "operator"), texts(kept, src, "operand"))
+  from_tally(path, language, tally(caps, src, code_rows(kinds)))
 }

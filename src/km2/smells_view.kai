@@ -89,7 +89,20 @@ fn inside(ms: [Mask], at: Int, end: Int) : Bool = match ms {
   [] -> false
 }
 
-fn code_line(src: String, at: Int, end: Int, ms: [Mask]) : Line {
+fn code_line(src: String, at: Int, end: Int, ms: [Mask]) : Line = match ms {
+  [m, ..._] if m.from < end -> masked_line(src, at, end, ms)
+  _ -> plain_line(string.slice(src, at, end - at))
+}
+
+# A code line no mask reaches: its text as written, unless it is blank.
+fn plain_line(piece: String) : Line =
+  if string.is_blank(piece) {
+    Line { text: "", kind: Blank }
+  } else {
+    Line { text: string.trim_right(piece), kind: Code }
+  }
+
+fn masked_line(src: String, at: Int, end: Int, ms: [Mask]) : Line {
   let r = read(src, at, end, ms, Read { pieces: [], code: false, literal: false })
   if r.code or r.literal {
     Line { text: string.trim_right(string.join(list.reverse(r.pieces), "")), kind: Code }
