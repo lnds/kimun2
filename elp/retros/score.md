@@ -10,12 +10,18 @@ Two things every command gained on the way: `--no-gitignore` with `[walk] gitign
 
 - km's source was read whole before writing: the order of the sums (the weights of a file add to 0.7900000000000001, not 0.79), the validation of `fail_below` without `--trend`, the badge written before the format is refused. The first build matched km on 66 of 67 cases, and the other was a case that did not belong.
 - A model as data, dimensions with a weight, a source and a mark, made four models out of one pass where km has two parallel functions.
-- `make score-files` puts every file whose score differs beside its `cogcom` and `hal`, so "every difference explained" is a check and not a reading. 3,044 files on seven trees left none unexplained.
+- `make score-files` puts every file whose score differs beside its `cogcom` and `hal`, so that no difference comes from `score` itself is a check and not a reading: 3,044 files on seven trees left none.
 
 ## What cost time
 
 - The gate: with `score` in km2, four of km2's own files fell below its floor (B). They were split along jobs they already had; the gate was not touched.
 - The shell of this lane allowed `make`, `km`, `km2` and `kai`, and neither `bash`, `jq` nor `python3`: the comparison became make targets, which is where it belongs.
+
+## What the review found
+
+- The file that moved most (37 points, in bevy) was put down to `&&` in reference types, a documented row, without counting them: there were 14, and km counted 45. The cause was the `for` of an `impl` header over several lines, which km takes for a loop and no row of `cycom` or `cogcom` told. It has its rows and fixtures now. "The metric behind it differs" is where an explanation starts: the tool finds the metric, and somebody still has to find the row.
+- The table of real repositories left out km2's own source, the one tree measured whose grade changes.
+- `loc --by-author` was split and its differential cases, all on sibling repositories, compare two errors in a worktree. It was run by hand on `kimun`.
 
 ## What the comparison with a ref needed
 
