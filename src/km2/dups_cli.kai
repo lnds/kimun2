@@ -3,25 +3,21 @@
 # the quality gates, so a CI log always holds the whole report.
 
 import ahu.cli
-import fs.file
 import math.real
-import path
-import km2.at_ref
 import km2.churn
 import km2.config.{Config}
 import km2.dups
 import km2.dups.{Normalized, Found}
 import km2.dups_report
 import km2.dups_report.{Metrics}
+import km2.dups_windows
 import km2.generated
 import km2.git
 import km2.history_report
 import km2.indent
 import km2.languages
-import km2.selection
-import km2.selection.{Filter}
+import km2.ref_side
 import km2.sources.{Source}
-import km2.walk
 import km2.walk_cli
 import km2.walk_cli.{Common}
 
@@ -45,21 +41,26 @@ fn ratio_option(c: cli.Context) : Result[Option[Real], String] =
     }
   }
 
-# A count option, which km reads as an unsigned integer.
-fn count_option(c: cli.Context, name: String, value: String) : Result[Option[Int], String] =
-  match cli.integer(c, name) {
-    Some(n) if n < 0 ->
-      Err("invalid value '#{n}' for '--#{name} <#{value}>': invalid digit found in string")
-    other -> Ok(other)
-  }
+#[doc("The block size of `--min-lines`, else `.kimun.toml`'s, else km's default.")]
+pub fn min_lines(c: cli.Context, cfg: Config) : Int =
+  cli.integer(c, "min-lines") ?? cfg.dups_min_lines ?? DEFAULT_MIN_LINES
+
+#[doc("Adds km's `--min-lines`.")]
+pub fn with_min_lines[e](cmd: cli.Command[e]) : cli.Command[e] =
+  cmd
+    |> cli.with_option(
+      cli.integer_option(
+        "min-lines",
+        "Minimum lines for a duplicate block (default: 6, overridable via .kimun.toml)"
+      )
+        |> cli.value_name("MIN_LINES")
+    )
 
 fn settings(c: cli.Context, cfg: Config) : Result[Settings, String] {
   let ratio = ratio_option(c)!
-  let min_lines = count_option(c, "min-lines", "MIN_LINES")!
-  let max_duplicates = count_option(c, "max-duplicates", "N")!
   Ok(Settings {
-    min_lines: min_lines ?? cfg.dups_min_lines ?? DEFAULT_MIN_LINES,
-    max_duplicates: match max_duplicates {
+    min_lines: min_lines(c, cfg),
+    max_duplicates: match cli.integer(c, "max-duplicates") {
       Some(n) -> Some(n)
       None -> cfg.dups_max_duplicates
     },
@@ -92,7 +93,7 @@ fn code_lines(files: [Normalized]) : Int =
 fn note(found: Found) : Unit / Stderr =
   if found.skipped_common > 0 {
     Stderr.eprint(
-      "note: skipped #{found.skipped_common} patterns with >#{dups.MAX_OCCURRENCES} occurrences (likely boilerplate)"
+      "note: skipped #{found.skipped_common} patterns with >#{dups_windows.MAX_OCCURRENCES} occurrences (likely boilerplate)"
     )
   } else {
     ()
@@ -112,35 +113,10 @@ fn no_increase(w: Common, cfg: Config, s: Settings, git_ref: String, now: Metric
   Unit,
   String
 ] / File + Env + Process + Stderr {
-  let file_root = is_file(w.root)
-  let repo = git.discover(if file_root { parent(w.root) } else { w.root })!
-  let stops = walk.files(w.root, false, selection.EMPTY).nested
-  let in_ref = if w.filter.submodules { at_ref.holds_submodule(repo, git_ref)! } else { false }
-  if w.filter.submodules and (stops != [] or in_ref) {
-    Err(NO_SUBMODULES_AT_REF)
-  } else {
-    let tree = at_ref.write(repo, git_ref)!
-    let root = if file_root { path.join(tree.root, path.basename(w.root)) } else { tree.root }
-    let at_ref_side = Common { ...w, root: root, filter: Filter { ...w.filter, left_out: stops } }
-    let before = dups_report.percentage(measured(at_ref_side, cfg, s.min_lines))
-    at_ref.remove(tree)
-    compared(git_ref, before, dups_report.percentage(now))
-  }
-}
-
-#[doc("Why `--fail-on-increase` refuses to run when submodules are read (`--submodules` or `[walk] submodules = true`) and the working tree holds a nested repository or the ref records a submodule under the path analyzed or containing it: km reads each submodule at the ref, which km2 does not yet.")]
-pub const NO_SUBMODULES_AT_REF : String =
-  "--fail-on-increase does not read submodules at a ref yet: run it without --submodules and with [walk] submodules = false"
-
-fn is_file(p: String) : Bool / File = match file.metadata(p) {
-  Ok(m) -> m.is_file
-  Err(_) -> false
-}
-
-# The directory of a path; `.` for a bare file name.
-fn parent(p: String) : String = match path.dirname(p) {
-  "" -> "."
-  d -> d
+  let side = ref_side.open(w, git_ref, "--fail-on-increase")!
+  let before = dups_report.percentage(measured(side.common, cfg, s.min_lines))
+  ref_side.close(side)
+  compared(git_ref, before, dups_report.percentage(now))
 }
 
 # The working tree's and the ref's duplication, compared at the precision
@@ -237,13 +213,7 @@ pub fn command() : cli.Command[File + Env + Process + Stdout + Stderr + Clock + 
     |> cli.with_option(
       cli.boolean_option("show-all", "Show all duplicate groups (default: top 20)")
     )
-    |> cli.with_option(
-      cli.integer_option(
-        "min-lines",
-        "Minimum lines for a duplicate block (default: 6, overridable via .kimun.toml)"
-      )
-        |> cli.value_name("MIN_LINES")
-    )
+    |> with_min_lines
     |> cli.with_option(
       cli.integer_option(
         "max-duplicates",

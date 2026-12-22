@@ -12,10 +12,7 @@
 # Exit status: 0 when every case matches, 1 otherwise.
 set -u
 
-KM2=$(cd "$(dirname "${1:-./km2}")" && pwd)/$(basename "${1:-./km2}")
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/km2-diff-refs.XXXXXX")
-trap 'rm -rf "$TMP"' EXIT
-status=0
+. "$(dirname "$0")/diff-refs-lib.sh"
 
 BODY='fn process() {
     let x = read();
@@ -25,51 +22,12 @@ BODY='fn process() {
     cleanup();
 }'
 
-git_q() { git --literal-pathspecs -c user.email=t@example.com -c user.name=t -c commit.gpgsign=false \
-  -c protocol.file.allow=always "$@" > /dev/null 2>&1; }
-
 # A repository at $1 with one copy of the block in lib/a.rs and other code.
 base() {
   mkdir -p "$1/lib"
   git_q init -q "$1"
   printf '%s\n' "$BODY" > "$1/lib/a.rs"
   printf 'fn other() {\n    let a = 1;\n}\n' > "$1/lib/b.rs"
-}
-
-commit() { git_q -C "$1" add -A && git_q -C "$1" commit -qm "$2"; }
-
-# The temporary directory each tool writes a ref to has a random name.
-unref() { sed -E 's#[^ ]*/(\.tmp[A-Za-z0-9]+|km2-ref\.[A-Za-z0-9]+/tree)/#<ref>/#g'; }
-
-compare() {
-  local dir=$1; shift
-  local a b
-  a=$(cd "$dir" && km "$@" 2>&1 | unref; echo "exit ${PIPESTATUS[0]}")
-  b=$(cd "$dir" && "$KM2" "$@" 2>&1 | unref; echo "exit ${PIPESTATUS[0]}")
-  if [ "$a" == "$b" ]; then
-    echo "SAME  [$(basename "$dir")] $*"
-  else
-    echo "DIFF  [$(basename "$dir")] $*"
-    diff <(echo "$a") <(echo "$b") | head -10
-    status=1
-  fi
-}
-
-# An accepted difference: km and km2 each give the output expected of them
-# (each ends with its exit code).
-differ() {
-  local dir=$1 want_km=$2 want_km2=$3; shift 3
-  local a b
-  a=$(cd "$dir" && km "$@" 2>&1 | unref; echo "exit ${PIPESTATUS[0]}")
-  b=$(cd "$dir" && "$KM2" "$@" 2>&1 | unref; echo "exit ${PIPESTATUS[0]}")
-  if [ "$a" == "$want_km" ] && [ "$b" == "$want_km2" ]; then
-    echo "DIFFERS AS PINNED  [$(basename "$dir")] $*"
-  else
-    echo "UNEXPECTED  [$(basename "$dir")] $*"
-    diff <(echo "$want_km") <(echo "$a") | sed 's/^/  km  /' | head -6
-    diff <(echo "$want_km2") <(echo "$b") | sed 's/^/  km2 /' | head -6
-    status=1
-  fi
 }
 
 REFUSED="error: --fail-on-increase does not read submodules at a ref yet: run it without --submodules and with [walk] submodules = false"

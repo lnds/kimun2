@@ -1,0 +1,138 @@
+# The windows of lines that repeat across files, which `dups` grows into
+# blocks. A file is a row of line ids, one id per text, and a window is
+# where it starts: its file and its line in the row.
+
+import array
+import collections.hashmap
+import collections.vec
+
+type Loc = (Int, Int)
+
+#[doc("Copies beyond which a block is taken for boilerplate and left out.")]
+pub const MAX_OCCURRENCES : Int = 100
+
+fn window_hash(row: Vec[Int], i: Int, end: Int, h: Int) : Int =
+  if i >= end { h } else { window_hash(row, i + 1, end, h * 1000003 + vec.get(row, i)) }
+
+fn same_window(row_a: Vec[Int], a: Int, row_b: Vec[Int], b: Int, n: Int) : Bool =
+  if n == 0 {
+    true
+  } else if vec.get(row_a, a) != vec.get(row_b, b) {
+    false
+  } else {
+    same_window(row_a, a + 1, row_b, b + 1, n - 1)
+  }
+
+#[doc("The integers from `from` up to, not including, `to`, before those of `acc`.")]
+pub fn upto(from: Int, to: Int, acc: [Int]) : [Int] =
+  if to <= from { acc } else { upto(from, to - 1, [to - 1, ...acc]) }
+
+fn tally(counts: Array[Int], row: Vec[Int], i: Int) : Unit / Mutable =
+  if i < vec.length(row) {
+    let id = vec.get(row, i)
+    counts[id] := counts[id] + 1
+    tally(counts, row, i + 1)
+  } else {
+    ()
+  }
+
+# Whether each line text appears more than once in all the files.
+fn repeated(ids: Vec[Vec[Int]]) : Vec[Bool] {
+  let n =
+    ids |> vec.foldl(0, (m, row) => vec.foldl(row, m, (k, id) => if id >= k { id + 1 } else { k }))
+  let counts = Mutable.array_make(n, 0)
+  ids |> vec.each(row => tally(counts, row, 0))
+  vec.from_list(array.to_list(counts) | (c => c >= 2))
+}
+
+# A window holding a line found nowhere else appears once, so only the
+# windows of `size` lines in a run of repeated lines are kept; `run` is
+# how many such lines end at `i`.
+fn put_windows(
+  by_hash: hashmap.HashMap[Int, [Loc]],
+  again: Vec[Bool],
+  f: Int,
+  row: Vec[Int],
+  i: Int,
+  run: Int,
+  size: Int
+) : Unit / Mutable =
+  if i < vec.length(row) {
+    let here = if vec.get(again, vec.get(row, i)) { run + 1 } else { 0 }
+    if here >= size {
+      let o = i - size + 1
+      let h = window_hash(row, o, i + 1, 17)
+      hashmap.put(by_hash, h, [(f, o), ...hashmap.get(by_hash, h) ?? []])
+    } else {
+      ()
+    }
+    put_windows(by_hash, again, f, row, i + 1, here, size)
+  } else {
+    ()
+  }
+
+# Every window of every file that may appear twice, by the hash of its
+# lines.
+fn windows(ids: Vec[Vec[Int]], size: Int) : [[Loc]] {
+  let by_hash = hashmap.empty()
+  let again = repeated(ids)
+  upto(0, vec.length(ids), []) |! (f => put_windows(by_hash, again, f, vec.get(ids, f), 0, 0, size))
+  hashmap.values(by_hash)
+}
+
+# The windows of one hash split by their text, so a collision never joins
+# two different blocks.
+fn by_text(ids: Vec[Vec[Int]], locs: [Loc], size: Int, acc: [[Loc]]) : [[Loc]] = match locs {
+  [] -> acc
+  [first, ..._] -> {
+    let row = vec.get(ids, first.fst)
+    let same = l => same_window(row, first.snd, vec.get(ids, l.fst), l.snd, size)
+    if list.all(locs, same) {
+      [locs, ...acc]
+    } else {
+      by_text(ids, locs |? (l => not same(l)), size, [locs |? same, ...acc])
+    }
+  }
+}
+
+#[doc("Locations in order without those that start inside an earlier kept one of `size` lines in the same file.")]
+pub fn without_overlaps(locs: [(Int, Int)], size: Int) : [(Int, Int)] =
+  locs
+    |> list.foldl(
+      [],
+      (kept, l) => match kept {
+        [(f, s), ..._] if f == l.fst and l.snd < s + size -> kept
+        _ -> [l, ...kept]
+      }
+    )
+    |> list.reverse
+
+fn has_two(locs: [Loc]) : Bool = match locs {
+  [_, _, ..._] -> true
+  _ -> false
+}
+
+# Where a set of locations starts, as one integer in location order.
+fn first_key(locs: [Loc]) : Int = match locs {
+  [(f, o), ..._] -> bit_shl(f, 32) + o
+  [] -> -1
+}
+
+#[doc("The windows of `size` lines found at two places or more, each copy kept once and none overlapping another, in the order of their locations, and how many were left out for appearing more than `MAX_OCCURRENCES` times.")]
+pub fn candidates(ids: Vec[Vec[Int]], size: Int) : ([[(Int, Int)]], Int) {
+  # A window belongs to one class only, so classes are in the order of
+  # their locations by their first window; a class lists its windows last
+  # first, as they were found.
+  let classes = windows(ids, size)
+    || (locs => if has_two(locs) { by_text(ids, locs, size, []) } else { [] })
+    | (c => (list.length(c), c))
+  let common = list.length(classes |? (p => p.fst > MAX_OCCURRENCES))
+  let valid = classes
+    |? (p => p.fst >= 2 and p.fst <= MAX_OCCURRENCES)
+    | (p => without_overlaps(list.reverse(p.snd), size))
+    |? has_two
+    | (c => (first_key(c), c))
+    |> list.sort_by((a, b) => a.fst - b.fst)
+    | .snd
+  (valid, common)
+}

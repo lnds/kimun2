@@ -1,0 +1,39 @@
+# The commit a git ref names, read as km reads it, with km's messages for
+# one that names none.
+
+import km2.git
+
+fn unresolved(git_ref: String) : String =
+  "cannot resolve ref '#{git_ref}': revspec '#{git_ref}' not found; class=Reference (4); code=NotFound (-3)"
+
+fn not_a_commit(git_ref: String, id: String) : String =
+  "'#{git_ref}' is not a commit: the git_object of id '#{id}' can not be successfully peeled into a commit (git_object_t=1).; class=Object (11); code=InvalidSpec (-12)"
+
+fn rev_parse(repo: git.Repo, spec: String) : Option[String] / Process =
+  git.run(["-C", repo.work_tree, "rev-parse", "--verify", "--quiet", spec])
+    |> option.map(string.trim)
+
+# What km's reader of revisions does not take and git's does: an
+# exclusion (`^HEAD`), an option (`-x`, which git would read as one) and
+# the `^{object}` peel.
+fn unread(git_ref: String) : Bool =
+  string.starts_with(git_ref, "-")
+    or string.starts_with(git_ref, "^")
+    or string.contains(git_ref, "^{object}")
+
+#[doc("The id of the commit a ref names, or of the one its tag names; a range, a tree or a file's blob is refused, as km refuses it.")]
+pub fn commit_of(repo: git.Repo, git_ref: String) : Result[String, String] / Process =
+  # The ref is resolved to an id first, so that what is asked of the id
+  # never changes what the ref means (`:/text` searches for a message, to
+  # its end).
+  if unread(git_ref) {
+    Err(unresolved(git_ref))
+  } else {
+    match rev_parse(repo, git_ref) {
+      None -> Err(unresolved(git_ref))
+      Some(id) -> match rev_parse(repo, "#{id}^{commit}") {
+        None -> Err(not_a_commit(git_ref, id))
+        Some(commit) -> Ok(commit)
+      }
+    }
+  }
