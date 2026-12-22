@@ -61,6 +61,13 @@ test "a negative count is a usage error, as km's unsigned options make it" {
   assert quiet(["smells", "--top", "-1", "fixtures/empty"]).code == cli.USAGE_ERROR
 }
 
+test "--list-excluded warns about a directory it cannot read" {
+  let r = quiet(["loc", "--list-excluded", "/nonexistent/km2-missing"])
+  assert r.code == 0
+  assert r.out == ["\n0 file(s) excluded"]
+  assert length(r.err) == 1
+}
+
 test "smells: a count of zero is a value, and --files excludes --since-ref" {
   let r = quiet(["smells", "--top", "0", "--max-lines", "0", "--max-params", "0", "fixtures/empty"])
   assert r.code == 0

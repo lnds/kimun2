@@ -1,0 +1,61 @@
+# The side of a comparison that lives at a git ref: its tree on disk, and
+# the arguments that walk it as the working tree is walked, so that both
+# sides read the same files.
+
+import fs.file
+import path
+import km2.at_ref
+import km2.git
+import km2.selection
+import km2.selection.{Filter}
+import km2.walk
+import km2.walk_cli.{Common}
+
+#[doc("A ref written to disk: the repository it comes from, its tree, and the arguments that walk it.")]
+pub type RefSide = { repo: git.Repo, tree: at_ref.RefTree, common: Common }
+
+fn is_file(p: String) : Bool / File = match file.metadata(p) {
+  Ok(m) -> m.is_file
+  Err(_) -> false
+}
+
+#[doc("The directory a walk of `root` starts from: `root`, or the one that holds it when it is a file.")]
+pub fn directory(root: String) : String / File =
+  if is_file(root) {
+    match path.dirname(root) {
+      "" -> "."
+      d -> d
+    }
+  } else {
+    root
+  }
+
+#[doc("The repository that holds the path analyzed, which may be a file.")]
+pub fn repository(root: String) : Result[git.Repo, String] / File + Process =
+  git.discover(directory(root))
+
+fn refusal(flag: String) : String =
+  "#{flag} does not read submodules at a ref yet: run it without --submodules and with [walk] submodules = false"
+
+#[doc("Writes the tree of `git_ref` for the walk of `w`, for the caller to remove with `close`. Fails when the ref names no commit, and when submodules are read and the working tree holds a nested repository or the ref records a submodule under the path analyzed or containing it: km reads each submodule at the ref, which km2 does not yet. `flag` names what asked for the ref.")]
+pub fn open(
+  w: Common,
+  git_ref: String,
+  flag: String
+) : Result[RefSide, String] / File + Env + Process {
+  let repo = repository(w.root)!
+  let open_walk = Filter { ...selection.EMPTY, gitignore: w.filter.gitignore }
+  let stops = walk.files(w.root, false, open_walk).nested
+  let in_ref = if w.filter.submodules { at_ref.holds_submodule(repo, git_ref)! } else { false }
+  if w.filter.submodules and (stops != [] or in_ref) {
+    Err(refusal(flag))
+  } else {
+    let tree = at_ref.write(repo, git_ref)!
+    let root = if is_file(w.root) { path.join(tree.root, path.basename(w.root)) } else { tree.root }
+    let common = Common { ...w, root: root, filter: Filter { ...w.filter, left_out: stops } }
+    Ok(RefSide { repo: repo, tree: tree, common: common })
+  }
+}
+
+#[doc("Removes what `open` wrote.")]
+pub fn close(side: RefSide) : Unit / Process = at_ref.remove(side.tree)

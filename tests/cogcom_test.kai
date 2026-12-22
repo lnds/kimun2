@@ -100,6 +100,11 @@ test "rust: a reference pattern or type, and a macro matcher's separator, hold n
   assert differ("references.rs", "rust") == [("spaces", 1, 0), ("first", 5, 0), ("named", 9, 1)]
 }
 
+test "rust: the for of an impl header over several lines is no loop" {
+  assert differ("impl_headers.rs", "rust")
+    == [("eq", 6, 0), ("from", 14, 0), ("default", 20, 0)]
+}
+
 test "rust and kaikai: a guard does not nest the arm's body, nor the next arm's" {
   assert differ("guards.rs", "rust") == [("guarded", 1, 6)]
   assert differ("guards.kai", "kaikai") == [("guarded", 1, 6)]

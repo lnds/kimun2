@@ -1,0 +1,113 @@
+# `loc --by-author`: each line classified from the working tree and given
+# to the author git blames for it at HEAD.
+
+import collections.map
+import collections.set
+import fs.file
+import km2.git
+import km2.git.{Repo, Hunk}
+import km2.history_report
+import km2.languages
+import km2.lines
+import km2.lines.{LineKind, Blank, Comment, Code}
+import km2.loc
+import km2.loc.{Options}
+import km2.loc_report
+import km2.loc_report.{Counts, Author}
+import km2.sources
+import km2.sources.{Source}
+import km2.walk_cli
+
+type Owner = { name: String, counts: Counts, files: Set[String] }
+
+fn add_line(c: Counts, k: LineKind) : Counts = match k {
+  Blank -> Counts { ...c, blank: c.blank + 1 }
+  Comment -> Counts { ...c, comment: c.comment + 1 }
+  Code -> Counts { ...c, code: c.code + 1 }
+}
+
+fn attribute(owners: Map[String, Owner], kinds_of: [LineKind], file_key: String, h: Hunk) : Map[
+  String,
+  Owner
+] {
+  let key = git.identity(h.author, h.email)
+  let before =
+    map.get(owners, key) ?? Owner { name: h.author, counts: loc_report.EMPTY, files: set.empty() }
+  let counted = list.drop(kinds_of, h.start_line - 1)
+    |> list.take(h.lines)
+    |> list.foldl(before.counts, add_line)
+  owners
+    |> map.put(key, Owner {
+      name: h.author,
+      counts: counted,
+      files: set.insert(before.files, file_key)
+    })
+}
+
+type Blamed = { owners: Map[String, Owner], seen: Set[Int], warned: Bool }
+
+fn warn_once(fell_back: Bool, warned: Bool) : Unit / Stderr =
+  if fell_back and (not warned) {
+    Stderr.eprint("warning: git blame cannot read .git-blame-ignore-revs; blaming without it")
+  }
+
+fn blame_text(
+  repo: Repo,
+  root: String,
+  b: Blamed,
+  s: Source,
+  src: String
+) : Blamed / File + Process + Stderr {
+  let key = history_report.git_path(repo, root, s.path)
+  let (hunks, fell_back) = git.blame(repo, key)
+  warn_once(fell_back, b.warned)
+  let kinds_of = lines.kinds(languages.refine(s.path, s.spec, src), src)
+  let owners =
+    (hunks ?? []) |> list.foldl(b.owners, (m, hunk) => attribute(m, kinds_of, key, hunk))
+  Blamed { ...b, owners: owners, warned: b.warned or fell_back }
+}
+
+# A file whose text was already read counts once.
+fn blame_file(repo: Repo, root: String, b: Blamed, s: Source) : Blamed / File + Process + Stderr =
+  match file.read(s.path) {
+    Err(_) -> b
+    Ok(src) -> {
+      let h = loc.content_hash(src)
+      if set.contains(b.seen, h) {
+        b
+      } else {
+        blame_text(repo, root, Blamed { ...b, seen: set.insert(b.seen, h) }, s, src)
+      }
+    }
+  }
+
+fn authors_of(owners: Map[String, Owner]) : [Author] =
+  map.to_pairs(owners)
+    | (p => Author {
+      name: p.snd.name,
+      identity: p.fst,
+      counts: Counts { ...p.snd.counts, files: list.length(set.to_list(p.snd.files)) }
+    })
+    |> loc_report.sort_authors
+
+fn rendered(format: String, authors: [Author]) : Result[String, String] = match format {
+  "json" -> Ok(loc_report.authors_json(authors))
+  "short" -> Ok(loc_report.authors_short(authors))
+  "terse" -> Ok(loc_report.authors_terse(authors))
+  "table" -> Ok(loc_report.authors_table(authors))
+  _ -> Err(loc_report.CI_FORMAT_ONLY)
+}
+
+#[doc("The output of `loc --by-author`: the lines of each author, in the format asked for.")]
+pub fn run(o: Options) : Result[String, String] / File + Env + Process + Stderr {
+  let repo = git.discover(o.root)!
+  history_report.warn_if_shallow(repo, walk_cli.SHALLOW)
+  let found = sources.files(o.root, o.exclude_tests, o.filter, o.selection)
+  loc.warn_unreadable(o.root, found.errors)
+  let start = Blamed { owners: %{}, seen: set.empty(), warned: false }
+  let blamed = found.sources |> list.foldl(start, (b, s) => blame_file(repo, o.root, b, s))
+  match authors_of(blamed.owners) {
+    [] -> Ok(if o.format == "json" { loc_report.EMPTY_AUTHORS_JSON } else { loc_report.NOTHING })
+    authors -> rendered(o.format, authors)
+  }
+}

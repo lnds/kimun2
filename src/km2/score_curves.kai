@@ -1,0 +1,62 @@
+# The curves that take a raw metric to a score from 0 to 100: straight
+# lines between breakpoints, flat before the first and after the last.
+
+#[doc("A curve's breakpoints, `(metric, score)`, by metric.")]
+pub type Curve = [(Real, Real)]
+
+# The score at `value`, past the first breakpoint of `curve`.
+fn between(value: Real, curve: Curve) : Real = match curve {
+  [(x0, s0), (x1, s1), ...rest] ->
+    if value <= x1 {
+      s0 + (value - x0) / (x1 - x0) * (s1 - s0)
+    } else {
+      between(value, [(x1, s1), ...rest])
+    }
+  [(_, s)] -> s
+  [] -> 0.0
+}
+
+#[doc("The score a curve gives a metric.")]
+pub fn at(value: Real, curve: Curve) : Real = match curve {
+  [(x, s), ..._] if value <= x -> s
+  _ -> between(value, curve)
+}
+
+#[doc("Highest cognitive complexity of a function; SonarQube warns at 15, Clippy at 25.")]
+pub const COGNITIVE : Curve =
+  [(4.0, 100.0), (9.0, 85.0), (14.0, 65.0), (24.0, 35.0), (50.0, 5.0), (100.0, 0.0)]
+
+#[doc("Duplicated lines, as a percentage of the code lines.")]
+pub const DUPLICATION : Curve =
+  [(5.0, 100.0), (10.0, 80.0), (20.0, 40.0), (40.0, 10.0), (100.0, 0.0)]
+
+#[doc("Standard deviation of the indentation depth.")]
+pub const INDENT : Curve = [(1.0, 100.0), (1.5, 80.0), (2.0, 50.0), (3.0, 20.0), (5.0, 0.0)]
+
+#[doc("Halstead effort per code line.")]
+pub const EFFORT : Curve = [(1000.0, 100.0), (5000.0, 70.0), (10000.0, 40.0), (20000.0, 0.0)]
+
+#[doc("Code lines of a file.")]
+pub const SIZE : Curve = [(500.0, 100.0), (1000.0, 60.0), (2000.0, 20.0), (4000.0, 0.0)]
+
+#[doc("Maintainability Index, verifysoft's variant.")]
+pub const MI : Curve = [(0.0, 0.0), (25.0, 20.0), (50.0, 60.0), (75.0, 90.0), (100.0, 100.0)]
+
+#[doc("Maintainability Index, Visual Studio's variant, which calls 20 and above green.")]
+pub const MI_VS : Curve = [
+  (0.0, 0.0),
+  (5.0, 40.0),
+  (10.0, 60.0),
+  (20.0, 80.0),
+  (30.0, 90.0),
+  (45.0, 97.0),
+  (60.0, 100.0)
+]
+
+#[doc("Highest cyclomatic complexity of a function.")]
+pub const CYCLOMATIC : Curve =
+  [(5.0, 100.0), (10.0, 85.0), (15.0, 65.0), (25.0, 35.0), (50.0, 5.0), (100.0, 0.0)]
+
+#[doc("The score of a file's Halstead effort over its code lines: 50, neither good nor bad, without effort or code lines.")]
+pub fn effort(effort: Real, loc: Int) : Real =
+  if effort <= 0.0 or loc == 0 { 50.0 } else { at(effort / int_to_real(loc), EFFORT) }

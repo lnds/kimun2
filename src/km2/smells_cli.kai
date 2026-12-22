@@ -16,6 +16,7 @@ import km2.history_report
 import km2.indent
 import km2.kinds.{KCode}
 import km2.languages
+import km2.revision
 import km2.smell.{FileSmells}
 import km2.smells
 import km2.smells.{Limits}
@@ -148,52 +149,17 @@ fn of_listed(
   }
 }
 
-fn unresolved(since: String) : String =
-  "cannot resolve ref '#{since}': revspec '#{since}' not found; class=Reference (4); code=NotFound (-3)"
-
-fn not_a_commit(since: String, id: String) : String =
-  "'#{since}' is not a commit: the git_object of id '#{id}' can not be successfully peeled into a commit (git_object_t=1).; class=Object (11); code=InvalidSpec (-12)"
-
-fn rev_parse(repo: git.Repo, spec: String) : Option[String] / Process =
-  git.run(["-C", repo.work_tree, "rev-parse", "--verify", "--quiet", spec])
-    |> option.map(string.trim)
-
-# What km's reader of revisions does not take and git's does: an
-# exclusion (`^HEAD`), an option (`-x`, which git would read as one) and
-# the `^{object}` peel.
-fn unread(since: String) : Bool =
-  string.starts_with(since, "-")
-    or string.starts_with(since, "^")
-    or string.contains(since, "^{object}")
-
-# A ref names one commit, or a tag of one: a range, a tree or a file's
-# blob is refused, as km refuses it. The ref is resolved to an id first,
-# so that what is asked of the id never changes what the ref means
-# (`:/text` searches for a message, to its end).
-fn commit_of(repo: git.Repo, since: String) : Result[String, String] / Process =
-  if unread(since) {
-    Err(unresolved(since))
-  } else {
-    match rev_parse(repo, since) {
-      None -> Err(unresolved(since))
-      Some(id) -> match rev_parse(repo, "#{id}^{commit}") {
-        None -> Err(not_a_commit(since, id))
-        Some(commit) -> Ok(commit)
-      }
-    }
-  }
-
 #[doc("The paths of a `git diff --name-only -z` listing: each ends in a NUL, whatever its name holds.")]
 pub fn listed_paths(out: String) : [String] = string.split(out, "\x00") |? (p => p != "")
 
 # The files added or modified between a ref and HEAD, in the repository's
 # order.
 fn changed_since(repo: git.Repo, since: String) : Result[[String], String] / Process {
-  let commit = commit_of(repo, since)!
+  let commit = revision.commit_of(repo, since)!
   let diff =
     ["diff", "--no-renames", "--name-only", "--diff-filter=AM", "-z", commit, "HEAD", "--"]
   match git.run(["-C", repo.work_tree, ...diff]) {
-    None -> Err(unresolved(since))
+    None -> Err("cannot list the files changed since #{since}")
     Some(out) -> Ok(listed_paths(out) | (l => path.join(repo.work_tree, l)))
   }
 }

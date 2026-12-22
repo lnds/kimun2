@@ -1,0 +1,180 @@
+# What `score` measures in a tree: each code file of a language with a
+# grammar is read and parsed once, for every metric the model scores and
+# for the search of duplicated lines among them.
+
+import km2.churn
+import km2.cogcom
+import km2.content
+import km2.cycom
+import km2.cycom.{FileCycom}
+import km2.cycom_cli
+import km2.dups
+import km2.dups.{Normalized}
+import km2.generated
+import km2.hal
+import km2.hal.{FileHal}
+import km2.indent
+import km2.lines.{LineKind, Code, Comment}
+import km2.mi
+import km2.miv
+import km2.ref_side
+import km2.scoring.{Model, FileMetrics, Measured, ScoreLegacy, ScoreExperimental}
+import km2.sources.{Source}
+import km2.syntax
+import km2.syntax.{Trees}
+import km2.tree_walk
+import km2.tree_walk.{Parsed}
+import km2.walk_cli.{Common}
+
+# A file's metrics, and its code lines as the duplicates are looked for.
+type Read = { metrics: FileMetrics, lines: Normalized }
+
+fn queries(model: Model) : [String] = match model {
+  ScoreLegacy -> ["hal", "cycom"]
+  _ -> ["hal", "cycom", "cogcom"]
+}
+
+# Whether a model reads the cyclomatic complexity itself; the others query
+# it only for the functions cognitive complexity is counted in.
+fn reads_cycom(model: Model) : Bool = model == ScoreLegacy or model == ScoreExperimental
+
+# What the metrics of a file are computed from.
+type Facts = {
+  hal: Option[FileHal],
+  cycom: Option[FileCycom],
+  cogcom: Option[FileCycom],
+  kinds: [LineKind]
+}
+
+fn facts(
+  model: Model,
+  p: Parsed,
+  kinds: [LineKind],
+  tests: [(Int, Int)],
+  captured: [syntax.Captures]
+) : Facts = match captured {
+  [tokens, ...rest] -> {
+    let trees = rest | syntax.listed
+    let functions = list.head(trees) ?? []
+    let name = p.spec.name
+    Facts {
+      hal: hal.analyze(tokens, p.src, kinds, p.source.path, name),
+      cycom: if reads_cycom(model) {
+        cycom.analyze(p.source.path, name, p.src, tests, functions)
+      } else {
+        None
+      },
+      cogcom: list.nth(trees, 1)
+        |> option.and_then(
+          incs => cogcom.analyze(p.source.path, name, p.src, tests, functions, incs)
+        ),
+      kinds: kinds
+    }
+  }
+  [] -> Facts { hal: None, cycom: None, cogcom: None, kinds: kinds }
+}
+
+fn lines_of(f: Facts, kind: LineKind) : Int = list.count(f.kinds, k => k == kind)
+
+# A variant of the Maintainability Index, when the file has a volume.
+fn index(f: Facts, score: (mi.Inputs) -> Option[Real]) : Option[Real] =
+  f.hal
+    |> option.and_then(
+      h => score(mi.Inputs {
+        volume: h.volume,
+        complexity: (f.cycom |> option.map(.total)) ?? 1,
+        loc: lines_of(f, Code),
+        comments: lines_of(f, Comment)
+      })
+    )
+
+# The metrics `model` scores in a file; none for a file without the
+# complexity the model is built on, which is no code.
+fn metrics(
+  model: Model,
+  source: String,
+  shown: String,
+  stddev: Option[Real],
+  f: Facts
+) : Option[FileMetrics] {
+  let legacy = model == ScoreLegacy
+  let read = FileMetrics {
+    path: source,
+    shown: shown,
+    loc: lines_of(f, Code),
+    cognitive: f.cogcom |> option.map(.max),
+    cyclomatic: if legacy { f.cycom |> option.map(.max) } else { None },
+    mi: if legacy {
+      index(f, of => (miv.index(source, "", of) |> option.map(.score)))
+    } else {
+      None
+    },
+    mi_vs: if model == ScoreExperimental {
+      index(f, of => mi.score(of.volume, of.complexity, of.loc))
+    } else {
+      None
+    },
+    stddev: stddev,
+    effort: f.hal |> option.map(.effort)
+  }
+  if read.cognitive == None and read.cyclomatic == None and read.mi == None {
+    None
+  } else {
+    Some(read)
+  }
+}
+
+fn of_text(w: Common, model: Model, shown: String, p: Parsed) : [Read] / Trees {
+  let (text_lines, kinds) = indent.classified(p.spec, p.src, w.exclude_tests)
+  let captured = Trees.captures_each(p.grammar, queries(model), p.src)
+  let f = facts(model, p, kinds, cycom_cli.tests_left_out(w, p), captured)
+  let at = p.source.path
+  let stddev = indent.analyze(at, text_lines, kinds) |> option.map(.stddev)
+  match metrics(model, at, shown, stddev, f) {
+    Some(m) -> [Read { metrics: m, lines: dups.normalized(at, shown, text_lines, kinds) }]
+    None -> []
+  }
+}
+
+fn unreadable(sources: [Source]) : Int / File =
+  list.length(
+    sources
+      |? (s => (not generated.is_generated(s.path)) and result.is_err(content.read(s.path)))
+  )
+
+fn duplication(files: [FileMetrics], lines: [Normalized], min_lines: Int) : Measured {
+  let duplicated = dups.duplicated_line_count(dups.detect(lines, min_lines).groups)
+  let total = lines |> list.foldl(0, (n, l) => n + list.length(l.numbers))
+  Measured {
+    files: files,
+    dup_percent: if total == 0 {
+      0.0
+    } else {
+      int_to_real(duplicated) / int_to_real(total) * 100.0
+    },
+    duplicated_lines: duplicated
+  }
+}
+
+#[doc("Measures the code files of a walk for `model`, looking for duplicates of `min_lines` lines or more. Code of which nothing could be read is an error, not a tree with nothing to grade, so that no gate passes on it.")]
+pub fn measure(
+  w: Common,
+  separate: Bool,
+  min_lines: Int,
+  model: Model
+) : Result[Measured, String] / File + Env + Process + Stderr + Ffi + Spawn {
+  let repo = ok(ref_side.repository(w.root))
+  let base = ref_side.directory(w.root)
+  let sources = churn.measured_files(w, separate)
+  let read = tree_walk.measured_each(
+    queries(model),
+    sources,
+    p => of_text(w, model, indent.shown(repo, base, p.source.path), p)
+  )
+  let failed = if read == [] { unreadable(sources) } else { 0 }
+  if failed > 0 {
+    Err("cannot grade: the code could not be read (unreadable files: #{failed})")
+  } else {
+    Ok(duplication(read | .metrics, read | .lines, min_lines))
+  }
+}

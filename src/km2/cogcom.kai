@@ -4,6 +4,7 @@
 # code outside every function is one more entry, `<file>`.
 
 import collections.set
+import km2.cogcom_sequences
 import km2.cycom
 import km2.cycom.{FileCycom}
 import km2.function_walk
@@ -105,63 +106,16 @@ fn counts(c: Capture) : Bool = (not structure(c)) and c.name != "head"
 # The captures outside every function head, but what names the function.
 fn headless(caps: [Capture], to: Int, acc: [Capture]) : [Capture] = match caps {
   [] -> list.reverse(acc)
-  [c, ...cs] ->
-    if c.name == "head" {
-      headless(cs, if c.to > to { c.to } else { to }, acc)
-    } else if c.from < to and counts(c) {
-      headless(cs, to, acc)
-    } else {
-      headless(cs, to, [c, ...acc])
-    }
+  [c, ...cs] if c.name == "head" -> headless(cs, if c.to > to { c.to } else { to }, acc)
+  [c, ...cs] if c.from < to and counts(c) -> headless(cs, to, acc)
+  [c, ...cs] -> headless(cs, to, [c, ...acc])
 }
-
-# Whether `x`, read from a sequence outwards, goes on with the sequence
-# around it: through the parentheses it is in and a negation that ends
-# with them, up to a sequence it is an operand of. An operand shares an
-# end with its operator's expression; one that binds tighter would need
-# parentheses.
-fn goes_on(x: Capture, around: [Capture]) : Bool = match around {
-  [] -> false
-  [e, ...rest] ->
-    if e.from == x.from and e.to == x.to {
-      goes_on(x, rest)
-    } else {
-      match e.name {
-        "group" -> goes_on(e, rest)
-        "negation" -> e.to == x.to and goes_on(e, rest)
-        "sequence" -> e.from == x.from or e.to == x.to
-        _ -> false
-      }
-    }
-}
-
-fn closed_before(open: [Capture], at: Int) : [Capture] = match open {
-  [e, ...rest] if e.to <= at -> closed_before(rest, at)
-  _ -> open
-}
-
-# The sequences that go on with the one around them, from the sequences,
-# parentheses and negations outer first.
-fn chained(caps: [Capture], open: [Capture], acc: [(Int, Int)]) : [(Int, Int)] = match caps {
-  [] -> acc
-  [c, ...cs] -> {
-    let around = closed_before(open, c.from)
-    let more =
-      if c.name == "sequence" and goes_on(c, around) { [(c.from, c.to), ...acc] } else { acc }
-    chained(cs, [c, ...around], more)
-  }
-}
-
-fn grouping(c: Capture) : Bool = c.name == "sequence" or c.name == "group" or c.name == "negation"
-
-fn outer_first(a: Capture, b: Capture) : Int =
-  if a.from != b.from { a.from - b.from } else { b.to - a.to }
 
 # A `hybrid` stands in for the `structural` on its node, and a sequence
 # that goes on with the one around it is none of its own.
 fn resolved(caps: [Capture]) : [Capture] {
   let hybrid = set.from(caps |? (c => c.name == "hybrid") | .from)
-  let joined = set.from(chained(caps |? grouping |> list.sort_by(outer_first), [], []))
+  let joined = cogcom_sequences.joined(caps)
   caps
     |? (c => match c.name {
       "structural" -> not set.contains(hybrid, c.from)

@@ -1,0 +1,208 @@
+# The outputs of `km score`: table, JSON and the one-line summaries, and
+# what `--experimental` adds to each.
+
+import encoding.json
+import encoding.json_bind.{JsonValue, JArr, JNull, JObj, JStr, JNum, JReal}
+import math.real
+import km2.history_report
+import km2.history_report.{left, right}
+import km2.mi_report
+import km2.score_grade
+import km2.score_grade.{Graded}
+import km2.scoring.{ProjectScore, DimensionScore, FileScore}
+
+const WIDTH : Int = 66
+
+# The path column: as wide as the widest path, within limits.
+const PATH_LEAST : Int = 4
+
+const PATH_MOST : Int = 40
+
+fn one(x: Real) : String = real.to_fixed(x, 1)
+
+fn grouped(digits: String, acc: String) : String {
+  let n = string.byte_length(digits)
+  if n <= 3 {
+    digits ++ acc
+  } else {
+    grouped(string.slice(digits, 0, n - 3), ",#{string.slice(digits, n - 3, 3)}#{acc}")
+  }
+}
+
+#[doc("An integer with a comma every three digits.")]
+pub fn thousands(n: Int) : String = grouped("#{n}", "")
+
+fn header(s: ProjectScore, target: Option[String]) : String = match target {
+  Some(t) -> if s.files_analyzed == 1 { "File Score: #{t}" } else { "Code Health Score: #{t}" }
+  None -> "Code Health Score"
+}
+
+fn project_line(s: ProjectScore) : String = match s.graded {
+  Some(g) -> " Project Score:  #{g.grade.name} (#{one(g.score)})"
+  None -> " Project Score:  - (nothing to grade)"
+}
+
+fn dimension_row(d: DimensionScore) : String =
+  " #{left(d.name, 25)} #{right(real.to_fixed(d.weight * 100.0, 0), 5)}%   #{right(score_grade.score_text(d.graded, 1), 5)}   #{left(score_grade.grade_text(d.graded), 5)}"
+
+#[doc("What a table says of the dimensions named, which nothing measured; none for none.")]
+pub fn unmeasured_note(names: [String]) : Option[String] = match list.reverse(names) {
+  [] -> None
+  [only] -> Some("#{only} not measured; its weight is spread over the other dimensions.")
+  [last, ...rest] -> {
+    let first = string.join(list.reverse(rest), ", ")
+    Some("#{first} and #{last} not measured; their weight is spread over the other dimensions.")
+  }
+}
+
+fn dimension_note(s: ProjectScore) : [String] =
+  if s.graded == None {
+    []
+  } else {
+    match unmeasured_note(s.dimensions |? (d => d.graded == None) | .name) {
+      Some(note) -> [" #{note}"]
+      None -> []
+    }
+  }
+
+fn path_width(files: [FileScore]) : Int {
+  let widest = files
+    |> list.foldl(PATH_LEAST, (w, f) => {
+      let n = string.byte_length(f.shown)
+      if n > w { n } else { w }
+    })
+  if widest > PATH_MOST { PATH_MOST } else { widest }
+}
+
+# A path that does not fit keeps its end.
+fn fitted(p: String, width: Int) : String {
+  let n = string.byte_length(p)
+  if n <= width {
+    p
+  } else {
+    let from = string.ceil_char_boundary(p, n - width + 3)
+    "...#{string.slice(p, from, n - from)}"
+  }
+}
+
+fn file_row(f: FileScore, width: Int) : String =
+  " #{right(one(f.score), 5)}  #{left(f.grade.name, 5)}  #{mi_report.left(fitted(f.shown, width), width)}   #{string.join(f.issues, ", ")}"
+
+fn attention(files: [FileScore]) : [String] =
+  if files == [] {
+    []
+  } else {
+    let rule = history_report.rule(WIDTH)
+    let w = path_width(files)
+    [
+      "",
+      " Files Needing Attention (worst per-file scores, excl. duplication)",
+      rule,
+      " #{right("Score", 5)}  #{left("Grade", 5)}  #{left("File", w)}   Issues",
+      rule,
+      ...files | (f => file_row(f, w)),
+      rule
+    ]
+  }
+
+#[doc("The table of `km score`; `target` is the path asked for, when one was.")]
+pub fn table(s: ProjectScore, target: Option[String]) : String {
+  let rule = history_report.rule(WIDTH)
+  [
+    header(s, target),
+    rule,
+    project_line(s),
+    " Files Analyzed: #{s.files_analyzed}",
+    " Total LOC:      #{thousands(s.total_loc)}",
+    rule,
+    " #{left("Dimension", 25)} #{right("Weight", 6)}   Score   Grade",
+    rule,
+    ...s.dimensions | dimension_row,
+    rule,
+    ...dimension_note(s),
+    ...attention(s.needs_attention)
+  ]
+    |> string.join("\n")
+}
+
+fn key_of(d: DimensionScore) : String =
+  string.to_lower(list.head(string.split(d.name, " ")) ?? d.name)
+
+#[doc("The one-line summary of `--format short`.")]
+pub fn short(s: ProjectScore) : String {
+  let dimensions = s.dimensions | (d => "#{key_of(d)}:#{score_grade.score_text(d.graded, 1)}")
+  "score s:#{score_grade.score_text(s.graded, 1)} g:#{score_grade.grade_text(s.graded)} files:#{s.files_analyzed} loc:#{s.total_loc} #{string.join(dimensions, " ")}"
+}
+
+#[doc("The score alone, for `--format terse`.")]
+pub fn terse(s: ProjectScore) : String = score_grade.score_text(s.graded, 1)
+
+#[doc("A real in JSON, null for none.")]
+pub fn json_real(x: Option[Real]) : JsonValue = (x |> option.map(JReal)) ?? JNull
+
+#[doc("A grade in JSON, null for none.")]
+pub fn json_grade(g: Option[Graded]) : JsonValue =
+  (g |> option.map(x => JStr(x.grade.name))) ?? JNull
+
+#[doc("The `score` and `grade` keys of a JSON object, both null when there is no score.")]
+pub fn graded_fields(g: Option[Graded]) : [(String, JsonValue)] = [
+  ("score", json_real(g |> option.map(.score))),
+  ("grade", json_grade(g))
+]
+
+fn file_entry(f: FileScore) : JsonValue =
+  JObj([
+    ("path", JStr(f.shown)),
+    ("score", JReal(f.score)),
+    ("grade", JStr(f.grade.name)),
+    ("issues", JArr(f.issues | (i => JStr(i))))
+  ])
+
+#[doc("The JSON of `km score`, with the score of the default model when `baseline` gives one.")]
+pub fn to_json(
+  s: ProjectScore,
+  target: Option[String],
+  baseline: Option[ProjectScore]
+) : String {
+  let named = match target {
+    Some(t) -> [("target", JStr(t))]
+    None -> []
+  }
+  let against = match baseline {
+    Some(b) -> [("baseline", JObj(graded_fields(b.graded)))]
+    None -> []
+  }
+  let measured = [
+    ("files_analyzed", JNum(s.files_analyzed)),
+    ("total_loc", JNum(s.total_loc)),
+    (
+      "dimensions",
+      JArr(
+        s.dimensions
+          | (d => JObj([
+            ("name", JStr(d.name)),
+            ("weight", JReal(d.weight)),
+            ...graded_fields(d.graded)
+          ]))
+      )
+    ),
+    ("needs_attention", JArr(s.needs_attention | file_entry))
+  ]
+  json.json_encode_pretty(JObj(named ++ graded_fields(s.graded) ++ measured ++ against), 2)
+}
+
+fn graded_text(g: Option[Graded]) : String =
+  (g |> option.map(x => "#{x.grade.name} (#{one(x.score)})")) ?? "-"
+
+#[doc("What the experimental model changes and how the score moves, under its table.")]
+pub fn comparison(baseline: ProjectScore, experimental: ProjectScore) : String {
+  let moved = match (baseline.graded, experimental.graded) {
+    (Some(b), Some(e)) -> ", #{score_grade.signed(e.score - b.score, 1)}"
+    _ -> ""
+  }
+  "\n Experimental: Maintainability Index (Visual Studio) in place of Halstead Effort.\n Default model: #{graded_text(baseline.graded)}  →  experimental: #{graded_text(experimental.graded)}#{moved}"
+}
+
+#[doc("The line `--format short` adds for the default model.")]
+pub fn baseline_line(b: ProjectScore) : String =
+  "baseline s:#{score_grade.score_text(b.graded, 1)} g:#{score_grade.grade_text(b.graded)}"

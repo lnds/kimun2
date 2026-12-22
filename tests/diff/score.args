@@ -1,0 +1,67 @@
+score fixtures/score/same
+score --format json fixtures/score/same
+score --format short fixtures/score/same
+score --format terse fixtures/score/same
+score --include-tests fixtures/score/same
+score --include-tests --format json fixtures/score/same
+score --bottom 2 fixtures/score/same
+score --bottom 2 --format json fixtures/score/same
+score --bottom 0 fixtures/score/same
+score --bottom 0 --format json fixtures/score/same
+score --min-lines 3 fixtures/score/same
+score --min-lines 20 --format json fixtures/score/same
+score --model cogcom --format json fixtures/score/same
+score --model cogcom-0.35 fixtures/score/same
+score --model cogcom-0.35 --format json fixtures/score/same
+score --model legacy fixtures/score/same
+score --model legacy --format json fixtures/score/same
+score --model legacy --format short fixtures/score/same
+score --experimental fixtures/score/same
+score --experimental --format json fixtures/score/same
+score --experimental --format short fixtures/score/same
+score --experimental --format terse fixtures/score/same
+score --experimental --bottom 1 --min-lines 3 fixtures/score/same
+score --include-ext ex fixtures/score/same
+score --include-ext kai --format json fixtures/score/same
+score --exclude-dir billing --format json fixtures/score/same
+score -E *.rs --format short fixtures/score/same
+score --list-excluded fixtures/score/same
+score --no-gitignore --format short fixtures/score/same
+score --format github fixtures/score/same
+score --format codeclimate fixtures/score/same
+score --format gitlab fixtures/score/same
+score fixtures/score/same/tangle.rs
+score ./fixtures/score/same/tangle.rs
+score --format json fixtures/score/same/tangle.rs
+score fixtures/score/same/notes.rs
+score --format json fixtures/score/same/notes.rs
+score fixtures/score/same/README.md
+score fixtures/score/unmeasured
+score --format json fixtures/score/unmeasured
+score fixtures/score/unmeasured/imports.ex
+score --format json fixtures/score/unmeasured/imports.ex
+score --format short fixtures/score/unmeasured/imports.ex
+score --model legacy fixtures/score/unmeasured/imports.ex
+score --experimental fixtures/score/unmeasured/imports.ex
+score fixtures/empty
+score --format json fixtures/empty
+score --format short fixtures/empty
+score --format terse fixtures/empty
+score --experimental fixtures/empty
+score --experimental --format json fixtures/empty
+score --model legacy fixtures/empty
+score fixtures/mi/same
+score --experimental --format json fixtures/mi/same
+score --model legacy --format json fixtures/miv/same
+score --model legacy fixtures/mi/same
+score --include-ext rs --include-ext ex --format json fixtures/dups/same
+score --trend nope fixtures/score/same
+score --trend HEAD^{tree} fixtures/score/same
+score --trend --fail-below E fixtures/score/same
+score diff fixtures/empty
+score diff --format json fixtures/empty
+score diff --format short fixtures/empty
+score diff --format terse fixtures/empty
+score --trend HEAD --fail-if-worse --fail-below A fixtures/empty
+score fixtures/score/same diff --format short fixtures/empty
+score diff --format github fixtures/empty

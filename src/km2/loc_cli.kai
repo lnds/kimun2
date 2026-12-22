@@ -2,30 +2,10 @@
 # and `--by-author`.
 
 import ahu.cli
-import fs.file
-import collections.map
-import collections.set
-import path
 import km2.config
-import km2.config.{Config}
-import km2.git
-import km2.git.{Repo, Hunk}
-import ahu.glob
-import ahu.glob.{Glob}
-import km2.kinds
-import km2.kinds.{Kind, Selection, Declared, KCode, KDocs, KInfra, KData}
-import km2.languages
-import km2.languages.spec.{Spec}
-import km2.lines
-import km2.lines.{LineKind, Blank, Comment, Code}
 import km2.loc
 import km2.loc.{Options}
-import km2.loc_report
-import km2.loc_report.{Counts, Author}
-import km2.selection
-import km2.selection.{Filter}
-import km2.sources
-import km2.sources.{Source}
+import km2.loc_by_author
 import km2.walk_cli
 import km2.walk_cli.{Common}
 
@@ -41,103 +21,13 @@ fn options(c: cli.Context, w: Common) : Options =
     by_author: cli.boolean(c, "by-author")
   }
 
-# `--by-author`: each line classified from the working tree and given to
-# the author git blames for it at HEAD.
-
-type Owner = { name: String, counts: Counts, files: Set[String] }
-
-fn add_line(c: Counts, k: LineKind) : Counts = match k {
-  Blank -> Counts { ...c, blank: c.blank + 1 }
-  Comment -> Counts { ...c, comment: c.comment + 1 }
-  Code -> Counts { ...c, code: c.code + 1 }
-}
-
-fn attribute(owners: Map[String, Owner], kinds_of: [LineKind], file_key: String, h: Hunk) : Map[
-  String,
-  Owner
-] {
-  let key = git.identity(h.author, h.email)
-  let before =
-    map.get(owners, key) ?? Owner { name: h.author, counts: loc_report.EMPTY, files: set.empty() }
-  let counted = list.drop(kinds_of, h.start_line - 1)
-    |> list.take(h.lines)
-    |> list.foldl(before.counts, add_line)
-  owners
-    |> map.put(key, Owner {
-      name: h.author,
-      counts: counted,
-      files: set.insert(before.files, file_key)
-    })
-}
-
-type Blamed = { owners: Map[String, Owner], seen: Set[Int], warned: Bool }
-
-fn blame_file(repo: Repo, root: String, b: Blamed, s: Source) : Blamed / File + Process + Stderr =
-  match file.read(s.path) {
-    Err(_) -> b
-    Ok(src) -> {
-      let h = loc.content_hash(src)
-      if set.contains(b.seen, h) {
-        b
-      } else {
-        let rel = selection.relative(root, s.path)
-        let key = if repo.prefix == "" { rel } else { path.join(repo.prefix, rel) }
-        let (hunks, fell_back) = git.blame(repo, key)
-        if fell_back and (not b.warned) {
-          Stderr.eprint(
-            "warning: git blame cannot read .git-blame-ignore-revs; blaming without it"
-          )
-        }
-        let seen = set.insert(b.seen, h)
-        match hunks {
-          None -> Blamed { ...b, seen: seen, warned: b.warned or fell_back }
-          Some(hs) -> {
-            let kinds_of = lines.kinds(languages.refine(s.path, s.spec, src), src)
-            let owners = hs |> list.foldl(b.owners, (m, hunk) => attribute(m, kinds_of, key, hunk))
-            Blamed { owners: owners, seen: seen, warned: b.warned or fell_back }
-          }
-        }
-      }
-    }
-  }
-
-fn by_author(o: Options) : Result[String, String] / File + Env + Process + Stderr {
-  let repo = git.discover(o.root)!
-  if git.is_shallow(repo) {
-    Stderr.eprint(walk_cli.SHALLOW)
-  }
-  let found = sources.files(o.root, o.exclude_tests, o.filter, o.selection)
-  loc.warn_unreadable(o.root, found.errors)
-  let files = found.sources
-  let start = Blamed { owners: %{}, seen: set.empty(), warned: false }
-  let blamed = files |> list.foldl(start, (b, s) => blame_file(repo, o.root, b, s))
-  let authors = map.to_pairs(blamed.owners)
-    | (p => Author {
-      name: p.snd.name,
-      identity: p.fst,
-      counts: Counts { ...p.snd.counts, files: list.length(set.to_list(p.snd.files)) }
-    })
-    |> loc_report.sort_authors
-  if authors == [] {
-    Ok(if o.format == "json" { loc_report.EMPTY_AUTHORS_JSON } else { loc_report.NOTHING })
-  } else {
-    match o.format {
-      "json" -> Ok(loc_report.authors_json(authors))
-      "short" -> Ok(loc_report.authors_short(authors))
-      "terse" -> Ok(loc_report.authors_terse(authors))
-      "table" -> Ok(loc_report.authors_table(authors))
-      _ -> Err(loc_report.CI_FORMAT_ONLY)
-    }
-  }
-}
-
 fn run_loc(c: cli.Context) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock {
   let w = walk_cli.common(c, config.load())!
   let o = options(c, w)
   let out = if o.list_excluded {
     walk_cli.list_excluded(w)
   } else if o.by_author {
-    by_author(o)!
+    loc_by_author.run(o)!
   } else {
     loc.run(o)!
   }

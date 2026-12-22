@@ -1,0 +1,336 @@
+# The `score` command and its `diff`: measures the code of a tree, scores
+# it, reports it as km does, and with `--trend` compares it with a git ref
+# and then applies the gates, so a CI log always holds the whole report.
+
+import ahu.cli
+import km2.config
+import km2.config.{Config}
+import km2.dups_cli
+import km2.history_report
+import km2.ref_side
+import km2.ref_side.{RefSide}
+import km2.score_args
+import km2.score_badge
+import km2.score_diff
+import km2.score_diff.{ScoreDiff, ChangedScope}
+import km2.score_diff_report
+import km2.score_gate
+import km2.score_gate.{Gate}
+import km2.score_grade
+import km2.score_measure
+import km2.score_report
+import km2.scoring
+import km2.scoring.{Model, Snapshot, ScoreCogcom, ScoreExperimental}
+import km2.walk_cli
+import km2.walk_cli.{Common}
+import km2.workdir_changes
+
+const DEFAULT_BOTTOM : Int = 10
+
+const MODELS : [String] = ["cogcom", "cogcom-0.35", "legacy"]
+
+# How a tree is scored: the flags, then `.kimun.toml`, then km's defaults.
+type Settings = { separate: Bool, bottom: Int, min_lines: Int, model: Model }
+
+fn settings(c: cli.Context, cfg: Config) : Settings =
+  Settings {
+    separate: cfg.separate,
+    bottom: cli.integer(c, "bottom") ?? DEFAULT_BOTTOM,
+    min_lines: dups_cli.min_lines(c, cfg),
+    model: scoring.model_of(cli.text(c, "model") ?? cfg.score_model ?? "cogcom")
+  }
+
+fn scored(
+  w: Common,
+  s: Settings
+) : Result[Snapshot, String] / File + Env + Process + Stderr + Ffi + Spawn {
+  let measured = score_measure.measure(w, s.separate, s.min_lines, s.model)!
+  Ok(scoring.snapshot(measured, s.bottom, s.model))
+}
+
+# The path asked for, which the report names; none for the current directory.
+fn target(w: Common) : Option[String] = if w.root == "." { None } else { Some(w.root) }
+
+fn render(w: Common, texts: (String) -> Option[String]) : Result[Unit, String] / Stdout =
+  match texts(w.format) {
+    Some(text) -> Ok(Stdout.print(text))
+    None -> Err(history_report.CI_FORMAT_ONLY)
+  }
+
+fn plain(
+  c: cli.Context,
+  w: Common,
+  s: Settings
+) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Ffi + Spawn {
+  let score = (scored(w, s)!).score
+  let badge = match cli.text(c, "badge") {
+    Some(p) -> score_badge.write(p, score.graded)
+    None -> Ok(())
+  }
+  badge!
+  render(
+    w,
+    format => match format {
+      "json" -> Some(score_report.to_json(score, target(w), None))
+      "short" -> Some(score_report.short(score))
+      "terse" -> Some(score_report.terse(score))
+      "table" -> Some(score_report.table(score, target(w)))
+      _ -> None
+    }
+  )
+}
+
+# Both models score one measurement, which holds the metrics of each.
+fn experimental(
+  w: Common,
+  s: Settings
+) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Ffi + Spawn {
+  let measured = score_measure.measure(w, s.separate, s.min_lines, ScoreExperimental)!
+  let base = scoring.snapshot(measured, s.bottom, ScoreCogcom).score
+  let score = scoring.snapshot(measured, s.bottom, ScoreExperimental).score
+  render(
+    w,
+    format => match format {
+      "json" -> Some(score_report.to_json(score, target(w), Some(base)))
+      "short" -> Some("#{score_report.short(score)}\n#{score_report.baseline_line(base)}")
+      "terse" -> Some(score_report.terse(score))
+      "table" ->
+        Some("#{score_report.table(score, target(w))}\n#{score_report.comparison(base, score)}")
+      _ -> None
+    }
+  )
+}
+
+# The files changed since the ref with their scores on both sides, matched
+# by their path from the root of the repository.
+fn changed_scope(
+  w: Common,
+  side: RefSide,
+  git_ref: String,
+  before: Snapshot,
+  after: Snapshot
+) : Result[ChangedScope, String] / File + Process {
+  let changes = workdir_changes.since(side.repo, git_ref, side.tree.dir)!
+  let then_dir = ref_side.directory(side.common.root)
+  let now_dir = ref_side.directory(w.root)
+  let path_in = (d: String) => (p: String) => history_report.git_path(side.repo, d, p)
+  Ok(ChangedScope {
+    files: score_diff.changed_files(
+      changes,
+      score_diff.scores_by(before, path_in(then_dir)),
+      score_diff.scores_by(after, path_in(now_dir))
+    ),
+    dup_before: before.duplicated_lines,
+    dup_after: after.duplicated_lines
+  })
+}
+
+fn compared(
+  w: Common,
+  s: Settings,
+  side: RefSide,
+  git_ref: String,
+  by_file: Bool
+) : Result[ScoreDiff, String] / File + Env + Process + Stderr + Ffi + Spawn {
+  let after = scored(w, s)!
+  let before = scored(side.common, s)!
+  let diff = score_diff.compare(git_ref, before.score, after.score)
+  if by_file {
+    let scope = changed_scope(w, side, git_ref, before, after)!
+    Ok(ScoreDiff { ...diff, changed: Some(scope) })
+  } else {
+    Ok(diff)
+  }
+}
+
+# A comparison to run: the ref, what asked for it, whether files are
+# compared too, and the gates.
+type Trend = { git_ref: String, flag: String, by_file: Bool, gate: Gate }
+
+fn against(
+  w: Common,
+  s: Settings,
+  t: Trend
+) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Ffi + Spawn {
+  let side = ref_side.open(w, t.git_ref, t.flag)!
+  let read = compared(w, s, side, t.git_ref, t.by_file)
+  ref_side.close(side)
+  let diff = read!
+  let shown = render(
+    w,
+    format => match format {
+      "json" -> Some(score_diff_report.to_json(diff))
+      "short" -> Some(score_diff_report.short(diff))
+      "terse" -> Some(score_diff_report.terse(diff))
+      "table" -> Some(score_diff_report.table(diff))
+      _ -> None
+    }
+  )
+  shown!
+  match score_gate.skipped(diff, t.gate, w.root) {
+    Some(note) -> Stderr.eprint(note)
+    None -> ()
+  }
+  match score_gate.failure(diff, t.gate) {
+    Some(reason) -> Err(reason)
+    None -> Ok(())
+  }
+}
+
+fn by_file(c: cli.Context) : Bool = cli.text(c, "gate-scope") == Some("changed")
+
+# One file's score moves far more per edited line than the project's.
+fn default_tolerance(c: cli.Context) : Real = if by_file(c) { 0.5 } else { 0.01 }
+
+fn gate_of(c: cli.Context, cfg: Config) : Result[Gate, String] {
+  let fail_below = match (cli.text(c, "fail-below"), cfg.score_fail_below) {
+    (Some(name), _) -> Some(name)
+    (None, name) -> name
+  }
+  let given = score_args.tolerance(c)!
+  let tolerance = given ?? default_tolerance(c)
+  let least = match fail_below {
+    None -> Ok(None)
+    Some(name) -> match score_grade.parse(name) {
+      Ok(grade) -> Ok(Some(grade))
+      Err(e) -> Err("--fail-below: #{e}")
+    }
+  }
+  Ok(Gate {
+    max_drop: if cli.boolean(c, "fail-if-worse") { Some(tolerance) } else { None },
+    fail_below: least!
+  })
+}
+
+fn run_score(
+  c: cli.Context
+) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn {
+  let gate = gate_of(c, config.load())!
+  walk_cli.walking(c, (cfg, w) => {
+    let s = settings(c, cfg)
+    match cli.text(c, "trend") {
+      Some(git_ref) ->
+        against(
+          w,
+          s,
+          Trend { git_ref: git_ref, flag: "--trend", by_file: by_file(c), gate: gate }
+        )
+      None -> if cli.boolean(c, "experimental") { experimental(w, s) } else { plain(c, w, s) }
+    }
+  })
+}
+
+fn run_diff(
+  c: cli.Context
+) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn =
+  walk_cli.walking(c, (cfg, w) => {
+    let trend = Trend {
+      git_ref: cli.text(c, "git-ref") ?? "HEAD",
+      flag: "score diff",
+      by_file: false,
+      gate: score_gate.NO_GATE
+    }
+    against(w, settings(c, cfg), trend)
+  })
+
+fn with_scoring_options[e](cmd: cli.Command[e]) : cli.Command[e] =
+  cmd
+    |> walk_cli.with_common
+    |> cli.with_option(
+      cli.integer_option_with_default(
+        "bottom",
+        "Number of worst files to show in \"needs attention\" (default: 10)",
+        DEFAULT_BOTTOM
+      )
+        |> cli.value_name("BOTTOM")
+    )
+    |> dups_cli.with_min_lines
+    |> cli.with_option(
+      cli.text_option(
+        "model",
+        "Scoring model: cogcom (default), cogcom-0.35 (the weights up to v0.35) or legacy (MI + cyclomatic, v0.13). Overridable via .kimun.toml [score] model"
+      )
+        |> cli.value_name("MODEL")
+        |> cli.choices(MODELS)
+    )
+
+fn with_gate_options[e](cmd: cli.Command[e]) : cli.Command[e] =
+  cmd
+    |> cli.with_option(
+      cli.text_option(
+        "trend",
+        "Compare the current score against a git ref (default: HEAD when given without one)"
+      )
+        |> cli.value_name("REF")
+    )
+    |> cli.with_option(
+      cli.boolean_option(
+        "fail-if-worse",
+        "Exit with code 1 if the score is worse than the ref (requires --trend). Passes, with a note, when there is nothing to grade now or at the ref"
+      )
+    )
+    |> cli.with_option(
+      cli.text_option(
+        "gate-tolerance",
+        "Score drop allowed by --fail-if-worse before it fails (default: 0.01 with --gate-scope project, 0.5 with --gate-scope changed)"
+      )
+        |> cli.value_name("POINTS")
+    )
+    |> cli.with_option(
+      cli.text_option_with_default(
+        "gate-scope",
+        "What --fail-if-worse compares: project (aggregate score) or changed (modified files already below the project score, plus duplicated lines)",
+        "project"
+      )
+        |> cli.value_name("GATE_SCOPE")
+        |> cli.choices(["project", "changed"])
+    )
+    |> cli.with_option(
+      cli.text_option(
+        "fail-below",
+        "Exit with code 1 if the score is below GRADE, A++ to F-- (requires --trend). Passes, with a note, when there is nothing to grade. Overridable via .kimun.toml [score] fail_below"
+      )
+        |> cli.value_name("GRADE")
+    )
+
+#[doc("The `score` command, with `km score`'s arguments and options.")]
+pub fn command() : cli.Command[File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn] =
+  cli.command(
+    "score",
+    "Compute an overall code health score for the project (A++ to F--)",
+    run_score
+  )
+    |> with_scoring_options
+    |> with_gate_options
+    |> cli.with_option(
+      cli.boolean_option(
+        "experimental",
+        "Score with the experimental model: the Maintainability Index (Visual Studio variant) in place of Halstead Effort, shown against the score of the default model"
+      )
+        |> cli.conflicts_with("model")
+        |> cli.conflicts_with("trend")
+    )
+    |> cli.with_option(
+      cli.text_option(
+        "badge",
+        "Write a badge of the score for a README: an SVG, or the JSON of a shields.io endpoint badge when FILE ends in .json"
+      )
+        |> cli.value_name("FILE")
+        |> cli.conflicts_with("trend")
+        |> cli.conflicts_with("experimental")
+    )
+
+#[doc("The `score diff` command, with `km score diff`'s arguments and options.")]
+pub fn diff_command() : cli.Command[
+  File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn
+] =
+  cli.command(
+    score_args.DIFF,
+    "Compare the current code health score against a git ref; run it as `score diff`",
+    run_diff
+  )
+    |> with_scoring_options
+    |> cli.with_option(
+      cli.text_option_with_default("git-ref", "Git ref to compare against (default: HEAD)", "HEAD")
+        |> cli.value_name("REF")
+    )

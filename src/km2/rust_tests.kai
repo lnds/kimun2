@@ -5,7 +5,7 @@
 import path
 import km2.rust_literals
 import km2.rust_items
-import km2.rust_items.{TestItem}
+import km2.rust_open_item.{TestItem}
 
 fn word_char(c: Char) : Bool = char.is_alnum(c)
 

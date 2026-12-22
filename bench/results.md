@@ -4,6 +4,23 @@ Measured with `bench/compare.sh`: median wall time of 10 runs after 2 warm-ups, 
 
 Machine: Apple M3 Max, 16 cores. km 0.49.0. km2 0.1.0, single-threaded. Inputs: `kimun/src` at `ebba255` (Rust, 416 files, 2.7 MB), the kaikai 0.196.3 stdlib (96 files), and kaikai 0.196.3 `stdlib`, `examples`, `tests` and `stage2` (6,255 files, 5,847 distinct, intentional syntax errors included).
 
+## `score` over tree-sitter, Rust, Elixir and Kaikai, on kaikai 0.210.0 (out of budget on small inputs and on Elixir memory)
+
+`bench/compare.sh` through `make bench` (median of 10 warm runs after 2 warm-ups, peak RSS of one run from `/usr/bin/time -l`), `score --include-ext rs`, `ex` or `kai` for both, load average 4 to 5. Machine: Apple M3 Max, 16 cores. km 0.54.0. Inputs: `lnds/kimun` at `f9db45b` (`src`, 265 files), `rust-lang/cargo` at `9b87fe4` (`src`, 253), `phoenixframework/phoenix` at `37d3421` (`lib`, 73), `plausible/analytics` at `e83d0ba` (`lib`, 536), the kaikai stdlib at `055c7e96d` (95). Bold: over the 1.5× budget.
+
+| Input | km ms | km2 ms | time | km MB | km2 MB | RSS |
+|---|--:|--:|--:|--:|--:|--:|
+| kimun/src | 376 | 543 | 1.44× | 22.6 | 34.0 | 1.50× |
+| cargo/src | 726 | 942 | 1.30× | 36.5 | 53.8 | 1.47× |
+| phoenix/lib | 122 | 191 | **1.57×** | 14.5 | 27.0 | **1.86×** |
+| plausible/lib | 474 | 643 | 1.36× | 25.8 | 51.7 | **2.00×** |
+| kaikai stdlib | 128 | 200 | **1.57×** | 14.9 | 23.6 | **1.58×** |
+
+Each file is read, classified and parsed once for every metric; the default model runs three queries over the one tree (`hal`, `cycom` for the functions, `cogcom`) and does not compute the cyclomatic complexity, which only `--model legacy` and `--experimental` score. Computing it for every model cost 2% to 4% of the time (556 ms against 543 on kimun/src, 210 against 200 on the kaikai stdlib).
+
+- **Time on phoenix/lib and the stdlib** is the fixed cost recorded below for the tree commands, compiling the queries, here three of them, on inputs that km scores in under 130 ms. It dilutes with size: 1.30× on cargo/src.
+- **Memory** is that of `hal` and `cogcom`, two workers each holding a parse, plus the code lines of the whole tree, which the search for duplicates needs at once and km holds too. Peak RSS moves by several MB between runs with what the two workers parse at the same moment: plausible/lib gave 46.6 MB (1.83×) in the run before.
+
 ## The tree commands after compiling queries once, compact captures and the tree-sitter query analysis cache, on kaikai 0.204.0
 
 Machine: Apple M3 Max, 16 cores, load average 4 to 5. km 0.53.0. km2 with two workers (the default). Time: median wall time of 11 runs after one warm-up. Memory: median peak RSS of 7 runs; a single run can peak higher when the two workers parse large files at once (up to 29 MB for `mi` and `miv` on cargo/src and plausible/lib). Inputs: `rust-lang/cargo` at `9b87fe4` (`src`, `--include-ext rs`), `phoenixframework/phoenix` at `37d3421` (`lib`, `--include-ext ex`), `plausible/analytics` at `e83d0ba` (`lib`, `--include-ext ex`), the kaikai stdlib at `0990eea3e` (`--include-ext kai`). Bold: over the 1.5× budget.

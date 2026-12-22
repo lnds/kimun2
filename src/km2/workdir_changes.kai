@@ -1,0 +1,109 @@
+# The files that differ between a git ref and the working tree, committed
+# or not, untracked ones included, with renames followed.
+
+import fs.file
+import path
+import km2.at_ref
+import km2.git
+import km2.revision
+
+#[doc("A file added, modified or renamed since a ref, from the root of the repository; `old_path` is where it was at the ref, none for a new file.")]
+pub type FileChange = { path: String, old_path: Option[String] }
+
+fn read_entries(tokens: [String], acc: [FileChange]) : [FileChange] = match tokens {
+  [status, old_path, new_path, ...rest] if string.starts_with(status, "R") ->
+    read_entries(rest, [FileChange { path: new_path, old_path: Some(old_path) }, ...acc])
+  [status, p, ...rest] -> match status {
+    "A" -> read_entries(rest, [FileChange { path: p, old_path: None }, ...acc])
+    "M" -> read_entries(rest, [FileChange { path: p, old_path: Some(p) }, ...acc])
+    "T" -> read_entries(rest, [FileChange { path: p, old_path: Some(p) }, ...acc])
+    _ -> read_entries(rest, acc)
+  }
+  _ -> list.reverse(acc)
+}
+
+#[doc("The changes of a `git diff --name-status -z` listing; deletions are no change of a file there is.")]
+pub fn parse(listing: String) : [FileChange] = read_entries(string.split(listing, "\u{0}"), [])
+
+# Git over an index and an object store in `scratch`, so that marking the
+# untracked files as added writes nothing in the repository.
+type Scratch = { repo: git.Repo, dir: String, objects: String }
+
+fn run(s: Scratch, args: [String]) : Option[String] / Process =
+  git.run_program(
+    "env",
+    [
+      "GIT_INDEX_FILE=#{path.join(s.dir, "changes-index")}",
+      "GIT_OBJECT_DIRECTORY=#{path.join(s.dir, "objects")}",
+      "GIT_ALTERNATE_OBJECT_DIRECTORIES=#{s.objects}",
+      "git",
+      "-C",
+      s.repo.work_tree,
+      ...args
+    ]
+  )
+
+# The index as the user left it, which says what is tracked; a repository
+# without one tracks nothing.
+fn copy_index(s: Scratch) : Unit / File + Process {
+  git.run_program("mkdir", ["-p", path.join(s.dir, "objects")]) |> ignore
+  match git.run([
+    "-C",
+    s.repo.work_tree,
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-path",
+    "index"
+  ]) {
+    Some(index) ->
+      git.run_program("cp", [string.trim(index), path.join(s.dir, "changes-index")]) |> ignore
+    None -> ()
+  }
+}
+
+# Marks each untracked file as added, so that the diff compares it and
+# pairs it with a file it was renamed from. A directory in the listing is
+# a repository of its own.
+fn add_untracked(s: Scratch) : Option[Unit] / File + Process {
+  let listing = run(s, ["ls-files", "--others", "--exclude-standard", "-z"])!
+  let files =
+    string.split(listing, "\u{0}") |? (p => p != "" and (not string.ends_with(p, "/")))
+  if files == [] {
+    Some(())
+  } else {
+    let names = path.join(s.dir, "untracked")
+    ok(file.write(names, string.join(files, "\u{0}")))!
+    run(s, [
+      "--literal-pathspecs",
+      "add",
+      "--intent-to-add",
+      "--pathspec-from-file=#{names}",
+      "--pathspec-file-nul"
+    ])
+      |> option.map(ignore)
+  }
+}
+
+const DIFF : [String] =
+  ["diff", "--find-renames", "--no-relative", "--no-ext-diff", "--name-status", "-z"]
+
+fn listed(s: Scratch, commit: String) : Option[String] / File + Process {
+  copy_index(s)
+  add_untracked(s)!
+  run(s, DIFF ++ [commit, "--"])
+}
+
+#[doc("The files changed between `git_ref` and the working tree, deletions left out. `scratch` is a temporary directory of the caller's.")]
+pub fn since(
+  repo: git.Repo,
+  git_ref: String,
+  scratch: String
+) : Result[[FileChange], String] / File + Process {
+  let commit = revision.commit_of(repo, git_ref)!
+  let read = at_ref.storage(repo)
+    |> option.and_then(o => listed(Scratch { repo: repo, dir: scratch, objects: o.fst }, commit))
+  match read {
+    Some(listing) -> Ok(parse(listing))
+    None -> Err("cannot list the files changed since #{git_ref}")
+  }
+}

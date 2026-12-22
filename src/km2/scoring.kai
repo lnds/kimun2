@@ -1,0 +1,276 @@
+# The score of a project and of each of its files, from the metrics of the
+# files and the duplication among them. A model is a list of weighted
+# dimensions; one nothing measured leaves its weight to the others.
+
+import math.real
+import km2.score_curves
+import km2.score_grade
+import km2.score_grade.{Grade, Graded}
+
+#[doc("What is scored: km's default, its weights up to v0.35, its model of v0.13, and the default with the Maintainability Index in place of Halstead effort.")]
+pub type Model = ScoreCogcom | ScoreCogcom035 | ScoreLegacy | ScoreExperimental
+
+#[doc("The model a name gives; any other name is the default, as km reads `[score] model`.")]
+pub fn model_of(name: String) : Model = match name {
+  "legacy" -> ScoreLegacy
+  "cogcom-0.35" -> ScoreCogcom035
+  _ -> ScoreCogcom
+}
+
+#[doc("The metrics of a file that some model scores; none for one the file lacks or the model does not read. `path` is the file as walked, `shown` as reports show it.")]
+pub type FileMetrics = {
+  path: String,
+  shown: String,
+  loc: Int,
+  cognitive: Option[Int],
+  cyclomatic: Option[Int],
+  mi: Option[Real],
+  mi_vs: Option[Real],
+  stddev: Option[Real],
+  effort: Option[Real]
+}
+
+#[doc("The metrics of every scored file, and the duplication among them.")]
+pub type Measured = { files: [FileMetrics], dup_percent: Real, duplicated_lines: Int }
+
+# A file's score on a dimension, and how an issue on it reads.
+type Mark = { score: Real, issue: String }
+
+# How a dimension of the project comes from its files: weighted by their
+# code lines, as the plain mean of a metric that already falls with size,
+# or from the project as a whole.
+type Source
+  = FromLines((FileMetrics) -> Option[Mark])
+  | FromFiles((FileMetrics) -> Option[Mark])
+  | FromDuplication
+
+type Dimension = { name: String, weight: Real, source: Source }
+
+fn counted(value: Option[Int], label: String, curve: score_curves.Curve) : Option[Mark] =
+  value
+    |> option.map(
+      n => Mark {
+        score: score_curves.at(int_to_real(n), curve),
+        issue: "#{label}: #{n}"
+      }
+    )
+
+fn measured_as(
+  value: Option[Real],
+  label: String,
+  decimals: Int,
+  curve: score_curves.Curve
+) : Option[Mark] =
+  value
+    |> option.map(
+      x => Mark {
+        score: score_curves.at(x, curve),
+        issue: "#{label}: #{real.to_fixed(x, decimals)}"
+      }
+    )
+
+fn effort_mark(f: FileMetrics) : Option[Mark] =
+  f.effort
+    |> option.map(
+      e => Mark {
+        score: score_curves.effort(e, f.loc),
+        issue: "Effort: #{real.to_fixed(e, 0)}"
+      }
+    )
+
+fn size_mark(f: FileMetrics) : Option[Mark] =
+  Some(Mark {
+    score: score_curves.at(int_to_real(f.loc), score_curves.SIZE),
+    issue: "Size: #{f.loc} LOC"
+  })
+
+fn dimension(name: String, weight: Real, source: Source) : Dimension =
+  Dimension { name: name, weight: weight, source: source }
+
+fn duplication(weight: Real) : Dimension = dimension("Duplication", weight, FromDuplication)
+
+fn indentation(weight: Real) : Dimension =
+  dimension(
+    "Indentation Complexity",
+    weight,
+    FromLines(f => measured_as(f.stddev, "Indent", 1, score_curves.INDENT))
+  )
+
+fn halstead(weight: Real) : Dimension = dimension("Halstead Effort", weight, FromLines(effort_mark))
+
+fn file_size(weight: Real) : Dimension = dimension("File Size", weight, FromLines(size_mark))
+
+fn cognitive(weight: Real) : Dimension =
+  dimension(
+    "Cognitive Complexity",
+    weight,
+    FromLines(f => counted(f.cognitive, "Cognitive", score_curves.COGNITIVE))
+  )
+
+fn visual_studio_index(weight: Real) : Dimension =
+  dimension(
+    "Maintainability Index",
+    weight,
+    FromFiles(f => measured_as(f.mi_vs, "MI", 0, score_curves.MI_VS))
+  )
+
+fn dimensions_of(model: Model) : [Dimension] = match model {
+  ScoreCogcom ->
+    [cognitive(0.32), duplication(0.21), indentation(0.16), halstead(0.21), file_size(0.10)]
+  ScoreCogcom035 ->
+    [cognitive(0.30), duplication(0.20), indentation(0.15), halstead(0.20), file_size(0.15)]
+  ScoreExperimental -> [
+    cognitive(0.32),
+    duplication(0.21),
+    indentation(0.16),
+    visual_studio_index(0.21),
+    file_size(0.10)
+  ]
+  ScoreLegacy -> [
+    dimension(
+      "Maintainability Index",
+      0.30,
+      FromLines(f => measured_as(f.mi, "MI", 1, score_curves.MI))
+    ),
+    dimension(
+      "Cyclomatic Complexity",
+      0.20,
+      FromLines(f => counted(f.cyclomatic, "Complexity", score_curves.CYCLOMATIC))
+    ),
+    duplication(0.15),
+    indentation(0.15),
+    halstead(0.15),
+    file_size(0.05)
+  ]
+}
+
+fn sum(xs: [Real]) : Real = xs |> list.foldl(0.0, (a, x) => a + x)
+
+# The mean of the scores there are, each with its weight; `whole` is the
+# sum of the weights when none is missing.
+fn weighted(terms: [(Option[Real], Real)], whole: Real) : Option[Real] {
+  let there = terms
+    || (t => match t {
+      (Some(s), w) -> [(s, w)]
+      (None, _) -> []
+    })
+  if there == [] {
+    None
+  } else {
+    let weights =
+      if list.length(there) == list.length(terms) { whole } else { sum(there | .snd) }
+    Some(sum(there | (t => t.fst * t.snd)) / weights)
+  }
+}
+
+# The mean of a mark over the files, each weighing what `weight` gives.
+fn mean(
+  files: [FileMetrics],
+  read: (FileMetrics) -> Option[Mark],
+  weight: (FileMetrics) -> Int
+) : Option[Real] {
+  let (total, n) = files
+    |> list.foldl(
+      (0.0, 0),
+      (acc, f) => match read(f) {
+        Some(m) -> (acc.fst + m.score * int_to_real(weight(f)), acc.snd + weight(f))
+        None -> acc
+      }
+    )
+  if n == 0 { None } else { Some(total / int_to_real(n)) }
+}
+
+fn project_score(d: Dimension, m: Measured) : Option[Real] = match d.source {
+  FromLines(read) -> mean(m.files, read, f => if f.loc > 1 { f.loc } else { 1 })
+  FromFiles(read) -> mean(m.files, read, f => 1)
+  FromDuplication -> Some(score_curves.at(m.dup_percent, score_curves.DUPLICATION))
+}
+
+#[doc("A dimension of a project's score, with none when nothing measured it.")]
+pub type DimensionScore = { name: String, weight: Real, graded: Option[Graded] }
+
+#[doc("A file's own score, which leaves duplication out, and what lowers it.")]
+pub type FileScore = {
+  path: String,
+  shown: String,
+  score: Real,
+  grade: Grade,
+  loc: Int,
+  issues: [String]
+}
+
+#[doc("A project's score; none when it has no code line to grade.")]
+pub type ProjectScore = {
+  graded: Option[Graded],
+  files_analyzed: Int,
+  total_loc: Int,
+  dimensions: [DimensionScore],
+  needs_attention: [FileScore]
+}
+
+#[doc("A project's score with every file's, worst first, and its duplicated lines.")]
+pub type Snapshot = { score: ProjectScore, files: [FileScore], duplicated_lines: Int }
+
+# A file's mark on each dimension that reads files, with its weight.
+fn marks(f: FileMetrics, dimensions: [Dimension]) : [(Option[Mark], Real)] =
+  dimensions
+    || (d => match d.source {
+      FromLines(read) -> [(read(f), d.weight)]
+      FromFiles(read) -> [(read(f), d.weight)]
+      FromDuplication -> []
+    })
+
+const ISSUE_BELOW : Real = 60.0
+
+fn issues(marked: [(Option[Mark], Real)]) : [String] =
+  marked
+    || (m => match m.fst {
+      Some(mark) if mark.score < ISSUE_BELOW -> [mark.issue]
+      _ -> []
+    })
+
+fn file_score(f: FileMetrics, dimensions: [Dimension]) : FileScore {
+  let marked = marks(f, dimensions)
+  let terms = marked | (m => (m.fst |> option.map(.score), m.snd))
+  let score = weighted(terms, sum(marked | .snd)) ?? 0.0
+  FileScore {
+    path: f.path,
+    shown: f.shown,
+    score: score,
+    grade: score_grade.of_score(score),
+    loc: f.loc,
+    issues: issues(marked)
+  }
+}
+
+fn worst_first(a: FileScore, b: FileScore) : Int =
+  if a.score < b.score { -1 } else if a.score > b.score { 1 } else { 0 }
+
+#[doc("Scores what was measured with `model`; the project keeps its `bottom` worst files, ties in walk order.")]
+pub fn snapshot(m: Measured, bottom: Int, model: Model) : Snapshot {
+  let dimensions = dimensions_of(model)
+  let total_loc = m.files |> list.foldl(0, (n, f) => n + f.loc)
+  let scored = dimensions
+    | (d => DimensionScore {
+      name: d.name,
+      weight: d.weight,
+      graded: if total_loc == 0 {
+        None
+      } else {
+        project_score(d, m) |> option.map(score_grade.graded)
+      }
+    })
+  let files = m.files | (f => file_score(f, dimensions)) |> list.sort_by(worst_first)
+  let project = weighted(scored | (d => (d.graded |> option.map(.score), d.weight)), 1.0)
+  Snapshot {
+    score: ProjectScore {
+      graded: project |> option.map(score_grade.graded),
+      files_analyzed: list.length(m.files),
+      total_loc: total_loc,
+      dimensions: scored,
+      needs_attention: list.take(files, bottom)
+    },
+    files: files,
+    duplicated_lines: m.duplicated_lines
+  }
+}

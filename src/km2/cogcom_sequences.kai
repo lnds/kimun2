@@ -1,0 +1,49 @@
+# Which boolean sequences of a file go on with the one around them, so
+# that `cogcom` counts both as one: read from where the sequences, the
+# parentheses and the negations lie, since the tree nests an operator in
+# the operand of another.
+
+import collections.set
+import km2.syntax.{Capture}
+
+# Whether `x`, read from a sequence outwards, goes on with the sequence
+# around it: through the parentheses it is in and a negation that ends
+# with them, up to a sequence it is an operand of. An operand shares an
+# end with its operator's expression; one that binds tighter would need
+# parentheses.
+fn goes_on(x: Capture, around: [Capture]) : Bool = match around {
+  [] -> false
+  [e, ...rest] if e.from == x.from and e.to == x.to -> goes_on(x, rest)
+  [e, ...rest] -> match e.name {
+    "group" -> goes_on(e, rest)
+    "negation" -> e.to == x.to and goes_on(e, rest)
+    "sequence" -> e.from == x.from or e.to == x.to
+    _ -> false
+  }
+}
+
+fn closed_before(open: [Capture], at: Int) : [Capture] = match open {
+  [e, ...rest] if e.to <= at -> closed_before(rest, at)
+  _ -> open
+}
+
+# The sequences that go on with the one around them, from the sequences,
+# parentheses and negations outer first.
+fn chained(caps: [Capture], open: [Capture], acc: [(Int, Int)]) : [(Int, Int)] = match caps {
+  [] -> acc
+  [c, ...cs] -> {
+    let around = closed_before(open, c.from)
+    let more =
+      if c.name == "sequence" and goes_on(c, around) { [(c.from, c.to), ...acc] } else { acc }
+    chained(cs, [c, ...around], more)
+  }
+}
+
+fn grouping(c: Capture) : Bool = c.name == "sequence" or c.name == "group" or c.name == "negation"
+
+fn outer_first(a: Capture, b: Capture) : Int =
+  if a.from != b.from { a.from - b.from } else { b.to - a.to }
+
+#[doc("The byte ranges of the sequences that go on with the one around them.")]
+pub fn joined(caps: [Capture]) : Set[(Int, Int)] =
+  set.from(chained(caps |? grouping |> list.sort_by(outer_first), [], []))

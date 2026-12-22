@@ -1,0 +1,216 @@
+# The outputs of a score compared with a git ref: a table with ANSI
+# colours (green for a gain, red for a loss), JSON and the one-line
+# summaries.
+
+import encoding.json
+import encoding.json_bind.{JsonValue, JArr, JObj, JStr, JNum, JReal}
+import math.real
+import km2.history_report
+import km2.history_report.{left, right}
+import km2.score_diff.{ScoreDiff, DimensionDelta, ChangedScope, ChangedFile}
+import km2.score_grade
+import km2.score_grade.{Graded}
+import km2.score_report
+import km2.scoring.{ProjectScore}
+
+const GREEN : String = "\x1b[32m"
+
+const RED : String = "\x1b[31m"
+
+const YELLOW : String = "\x1b[33m"
+
+const BOLD : String = "\x1b[1m"
+
+const RESET : String = "\x1b[0m"
+
+const WIDTH : Int = 72
+
+fn two(x: Real) : String = real.to_fixed(x, 2)
+
+# The colour and the text of a delta; one that rounds to zero has no sign.
+fn delta_parts(delta: Real, decimals: Int) : (String, String) {
+  let half_unit = 0.5 / real_pow(10.0, int_to_real(decimals))
+  if delta > half_unit {
+    (GREEN, "+#{real.to_fixed(delta, decimals)}")
+  } else if delta < 0.0 - half_unit {
+    (RED, real.to_fixed(delta, decimals))
+  } else {
+    (YELLOW, " #{real.to_fixed(0.0, decimals)}")
+  }
+}
+
+#[doc("A delta in colour, `-` when a side has no score.")]
+pub fn shown_delta(delta: Option[Real], decimals: Int) : String = match delta {
+  None -> "-"
+  Some(d) -> {
+    let (colour, text) = delta_parts(d, decimals)
+    "#{colour}#{text}#{RESET}"
+  }
+}
+
+fn int_delta(n: Int) : String =
+  if n > 0 {
+    "#{GREEN}+#{n}#{RESET}"
+  } else if n < 0 {
+    "#{RED}#{n}#{RESET}"
+  } else {
+    "#{YELLOW} 0#{RESET}"
+  }
+
+fn plain_delta(delta: Option[Real]) : String =
+  (delta |> option.map(d => score_grade.signed(d, 2))) ?? "-"
+
+#[doc("The overall line: both scores, their delta, and the grade once when it did not change.")]
+pub fn overall_line(d: ScoreDiff) : String {
+  let was = score_grade.grade_text(d.before.graded)
+  let now = score_grade.grade_text(d.after.graded)
+  let grade = if was == now { now } else { "#{was} → #{now}" }
+  " Overall Score: #{score_grade.score_text(d.before.graded, 2)} → #{score_grade.score_text(d.after.graded, 2)}  (#{shown_delta(d.delta, 2)})  Grade: #{grade}"
+}
+
+fn size_line(before: ProjectScore, after: ProjectScore) : String =
+  " Files: #{before.files_analyzed} → #{after.files_analyzed}  (#{int_delta(after.files_analyzed - before.files_analyzed)})    LOC: #{before.total_loc} → #{after.total_loc}  (#{int_delta(after.total_loc - before.total_loc)})"
+
+fn side(g: Option[Graded]) : String =
+  "#{right(score_grade.score_text(g, 1), 5)} #{left(score_grade.grade_text(g), 3)}"
+
+fn dimension_row(d: DimensionDelta) : String =
+  " #{left(d.name, 25)} #{right(real.to_fixed(d.weight * 100.0, 0), 5)}%   #{side(d.before)}   #{side(d.after)}   #{shown_delta(d.delta, 1)}"
+
+# The dimensions without a score on a side that has one.
+fn unmeasured(
+  d: ScoreDiff,
+  project: ProjectScore,
+  of: (DimensionDelta) -> Option[Graded]
+) : [String] =
+  if project.graded == None { [] } else { d.dimensions |? (x => of(x) == None) | .name }
+
+fn side_note(name: String, unmeasured: [String]) : [String] =
+  match score_report.unmeasured_note(unmeasured) {
+    Some(note) -> ["#{name}#{note}"]
+    None -> []
+  }
+
+#[doc("The notes under the table: the dimensions not measured, once when both sides miss the same ones.")]
+pub fn dimension_notes(d: ScoreDiff) : [String] {
+  let before = unmeasured(d, d.before, .before)
+  let after = unmeasured(d, d.after, .after)
+  if before == after {
+    side_note("", before)
+  } else {
+    side_note("Before: ", before) ++ side_note("After: ", after)
+  }
+}
+
+fn changed_row(f: ChangedFile) : String {
+  let (before, colour, delta) = match (f.before, f.delta) {
+    (Some(b), Some(x)) -> {
+      let (c, t) = delta_parts(x, 2)
+      (two(b), c, t)
+    }
+    _ -> ("-", "", "new")
+  }
+  " #{right(before, 7)}  #{right(two(f.after), 7)}  #{colour}#{right(delta, 8)}#{RESET}  #{f.path}"
+}
+
+# What the changed files are held to.
+fn baseline_line(before: Option[Graded]) : String = match before {
+  Some(g) ->
+    " Files ending below the ref score (#{two(g.score)}) may not drop more than the tolerance."
+  None -> " Nothing was graded at the ref: only duplicated lines are compared."
+}
+
+fn changed_table(s: ChangedScope, before: Option[Graded]) : [String] {
+  let rule = history_report.rule(WIDTH)
+  let rows =
+    if s.files == [] { [" No scored source files changed."] } else { s.files | changed_row }
+  [
+    "",
+    " Changed Files (--gate-scope changed)",
+    rule,
+    " #{right("Before", 7)}  #{right("After", 7)}  #{right("Delta", 8)}  File",
+    rule,
+    ...rows,
+    rule,
+    baseline_line(before),
+    " Duplicated lines: #{s.dup_before} → #{s.dup_after}  (#{int_delta(s.dup_after - s.dup_before)})"
+  ]
+}
+
+#[doc("The table of a score compared with a ref.")]
+pub fn table(d: ScoreDiff) : String {
+  let rule = history_report.rule(WIDTH)
+  let changed = (d.changed |> option.map(s => changed_table(s, d.before.graded))) ?? []
+  [
+    "Score Diff vs #{BOLD}#{d.git_ref}#{RESET}",
+    rule,
+    overall_line(d),
+    size_line(d.before, d.after),
+    rule,
+    " #{left("Dimension", 25)} #{right("Weight", 6)}   #{right("Before", 10)}   #{right("After", 10)}   #{right("Delta", 7)}",
+    rule,
+    ...d.dimensions | dimension_row,
+    rule,
+    ...dimension_notes(d) | (n => " #{n}"),
+    ...changed
+  ]
+    |> string.join("\n")
+}
+
+#[doc("The one-line summary of `--format short`.")]
+pub fn short(d: ScoreDiff) : String =
+  "score-diff ref:#{d.git_ref} before:#{score_grade.score_text(d.before.graded, 2)} after:#{score_grade.score_text(d.after.graded, 2)} delta:#{terse(d)} grade:#{score_grade.grade_text(d.after.graded)}"
+
+#[doc("The delta alone, for `--format terse`.")]
+pub fn terse(d: ScoreDiff) : String = plain_delta(d.delta)
+
+fn snapshot_entry(s: ProjectScore) : JsonValue =
+  JObj(
+    score_report.graded_fields(s.graded)
+      ++ [("files", JNum(s.files_analyzed)), ("loc", JNum(s.total_loc))]
+  )
+
+fn dimension_entry(d: DimensionDelta) : JsonValue =
+  JObj([
+    ("name", JStr(d.name)),
+    ("weight", JReal(d.weight)),
+    ("before_score", score_report.json_real(d.before |> option.map(.score))),
+    ("before_grade", score_report.json_grade(d.before)),
+    ("after_score", score_report.json_real(d.after |> option.map(.score))),
+    ("after_grade", score_report.json_grade(d.after)),
+    ("delta", score_report.json_real(d.delta))
+  ])
+
+fn changed_entry(f: ChangedFile) : JsonValue =
+  JObj([
+    ("path", JStr(f.path)),
+    ("before", score_report.json_real(f.before)),
+    ("after", JReal(f.after)),
+    ("delta", score_report.json_real(f.delta))
+  ])
+
+fn scope_entry(s: ChangedScope) : JsonValue =
+  JObj([
+    ("files", JArr(s.files | changed_entry)),
+    ("duplicated_lines_before", JNum(s.dup_before)),
+    ("duplicated_lines_after", JNum(s.dup_after))
+  ])
+
+#[doc("The JSON of a score compared with a ref.")]
+pub fn to_json(d: ScoreDiff) : String {
+  let changed = match d.changed {
+    Some(s) -> [("changed", scope_entry(s))]
+    None -> []
+  }
+  json.json_encode_pretty(
+    JObj([
+      ("git_ref", JStr(d.git_ref)),
+      ("before", snapshot_entry(d.before)),
+      ("after", snapshot_entry(d.after)),
+      ("delta", score_report.json_real(d.delta)),
+      ("dimensions", JArr(d.dimensions | dimension_entry)),
+      ...changed
+    ]),
+    2
+  )
+}

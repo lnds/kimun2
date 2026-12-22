@@ -1,0 +1,119 @@
+# What `km score` takes that `ahu.cli` cannot declare: a subcommand
+# (`score diff`), an option whose value may be left out (`--trend [REF]`)
+# and options that need another one. The first two are rewritten before the
+# command line is resolved, the last is checked after.
+
+import ahu.cli
+
+#[doc("The name `score diff` is registered under: `ahu.cli` has no nested commands.")]
+pub const DIFF : String = "score:diff"
+
+#[doc("A command line to resolve; `parent` holds what was given to `score` before its subcommand, which is read for its errors and then dropped, as clap drops it.")]
+pub type Rewritten = { argv: [String], parent: Option[[String]] }
+
+# The options of `score` that take the next argument as their value.
+const VALUED : [String] = [
+  "--format",
+  "--include-ext",
+  "--exclude-ext",
+  "--exclude-dir",
+  "--exclude",
+  "-E",
+  "--kind",
+  "--bottom",
+  "--min-lines",
+  "--model",
+  "--gate-tolerance",
+  "--gate-scope",
+  "--fail-below",
+  "--badge"
+]
+
+# `--trend` without a ref compares with HEAD: at the end of the line or
+# before another option.
+fn with_trend(args: [String], acc: [String]) : [String] = match args {
+  [] -> list.reverse(acc)
+  ["--", ..._] -> list.reverse(acc) ++ args
+  ["--trend", ...rest] -> match rest {
+    [next, ...more] if not string.starts_with(next, "-") ->
+      with_trend(more, ["--trend=#{next}", ...acc])
+    _ -> with_trend(rest, ["--trend=HEAD", ...acc])
+  }
+  [a, ...rest] -> with_trend(rest, [a, ...acc])
+}
+
+# The arguments around the first `diff` or `help` that is no option's
+# value: what comes before it, the word, and what follows.
+fn subcommand(args: [String], before: [String]) : Option[([String], String, [String])] =
+  match args {
+    [] -> None
+    ["--", ..._] -> None
+    [option, value, ...rest] if list.contains(VALUED, option) ->
+      subcommand(rest, [value, option, ...before])
+    [word, ...rest] ->
+      if word == "diff" or word == "help" {
+        Some((list.reverse(before), word, rest))
+      } else {
+        subcommand(rest, [word, ...before])
+      }
+  }
+
+fn help_of(topic: [String]) : [String] = match topic {
+  ["diff"] -> [DIFF, "--help"]
+  _ -> ["score", "--help"]
+}
+
+#[doc("A command line with the forms of `km score` that `ahu.cli` cannot declare written in ones it can; any other command line as it is.")]
+pub fn rewritten(argv: [String]) : Rewritten = match argv {
+  ["score", ...rest] -> {
+    let args = with_trend(rest, [])
+    match subcommand(args, []) {
+      None -> Rewritten { argv: ["score", ...args], parent: None }
+      Some((before, _, _)) if list.contains(before, "--help") or list.contains(before, "-h") ->
+        Rewritten { argv: ["score", "--help"], parent: None }
+      Some((before, "help", topic)) ->
+        Rewritten { argv: help_of(topic), parent: Some(["score", ...before]) }
+      Some((before, _, after)) ->
+        Rewritten { argv: [DIFF, ...after], parent: Some(["score", ...before]) }
+    }
+  }
+  _ -> Rewritten { argv: argv, parent: None }
+}
+
+# Each option that means nothing without another one.
+const NEEDS : [(String, String)] = [
+  ("fail-if-worse", "trend"),
+  ("gate-tolerance", "fail-if-worse"),
+  ("gate-scope", "fail-if-worse"),
+  ("fail-below", "trend")
+]
+
+fn unmet(c: cli.Context) : [String] =
+  NEEDS
+    || (n => {
+      let (option, needed) = n
+      if cli.option_present(c, option) and (not cli.option_present(c, needed)) {
+        ["the following required arguments were not provided: --#{needed} (needed by --#{option})"]
+      } else {
+        []
+      }
+    })
+
+#[doc("The score drop `--gate-tolerance` allows, when given; `Err` for a value that is no number or is negative.")]
+pub fn tolerance(c: cli.Context) : Result[Option[Real], String] =
+  match cli.text(c, "gate-tolerance") {
+    None -> Ok(None)
+    Some(t) -> match string.string_to_real(t) {
+      Some(x) if x >= 0.0 -> Ok(Some(x))
+      Some(_) ->
+        Err("invalid value '#{t}' for '--gate-tolerance <POINTS>': must not be negative")
+      None -> Err("invalid value '#{t}' for '--gate-tolerance <POINTS>': invalid float literal")
+    }
+  }
+
+#[doc("km's usage error for options given without the one they need or with a value they do not take, when there is one.")]
+pub fn usage_error(c: cli.Context) : Option[String] = match (unmet(c), tolerance(c)) {
+  ([first, ..._], _) -> Some(first)
+  (_, Err(e)) -> Some(e)
+  _ -> None
+}

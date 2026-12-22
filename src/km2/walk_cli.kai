@@ -80,6 +80,7 @@ pub fn common(c: cli.Context, cfg: Config) : Result[Common, String] / Stderr {
     exclude_dirs: cli.texts(c, "exclude-dir") ++ cfg.exclude_dirs,
     globs: compiled(cli.texts(c, "exclude") ++ cfg.exclude_patterns, exclude_warning),
     submodules: cli.boolean(c, "submodules") or cfg.submodules,
+    gitignore: cfg.gitignore and (not cli.boolean(c, "no-gitignore")),
     left_out: []
   }
   Ok(Common {
@@ -128,13 +129,17 @@ fn reasons(o: Common, modules: [String], p: String) : [String] / File =
     ++ kind_reason(o, p)
 
 #[doc("`--list-excluded`: the repositories nested in the tree the walk stops at, then the files the filters leave out, each with its reasons, and their count.")]
-pub fn list_excluded(o: Common) : String / File + Env {
-  let open = Filter { ...selection.EMPTY, submodules: o.filter.submodules }
+pub fn list_excluded(o: Common) : String / File + Env + Stderr {
+  let open = Filter {
+    ...selection.EMPTY,
+    submodules: o.filter.submodules,
+    gitignore: o.filter.gitignore
+  }
   let everything = walk.files(o.root, false, open)
   let modules = if o.exclude_tests {
-    sources.test_modules(
-      sources.files(o.root, false, open, Selection { chosen: None, declared: [] }).sources
-    )
+    let found = sources.files(o.root, false, open, Selection { chosen: None, declared: [] })
+    loc.warn_unreadable(o.root, found.errors)
+    sources.test_modules(found.sources)
   } else {
     []
   }
@@ -235,6 +240,12 @@ pub fn with_common[e](cmd: cli.Command[e]) : cli.Command[e] =
       cli.boolean_option(
         "submodules",
         "Read submodules too, and other repositories nested in the tree, at a ref as in the working tree. Left out by default. Also `submodules = true` under [walk] in .kimun.toml"
+      )
+    )
+    |> cli.with_option(
+      cli.boolean_option(
+        "no-gitignore",
+        "Read what .gitignore leaves out too, at a ref as in the working tree. Also `gitignore = false` under [walk] in .kimun.toml"
       )
     )
     |> cli.with_option(
