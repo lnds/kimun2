@@ -1,0 +1,63 @@
+# The letter grades of a score, A++ to F--, and the score each starts at.
+
+import math.real
+
+#[doc("A letter grade: its name and its rank, higher for a better one (F-- is 0).")]
+pub type Grade = { name: String, rank: Int }
+
+# Best first, each with the least score that earns it; F-- takes the rest.
+const SCALE : [(Real, Grade)] = [
+  (97.0, Grade { name: "A++", rank: 15 }),
+  (93.0, Grade { name: "A+", rank: 14 }),
+  (90.0, Grade { name: "A", rank: 13 }),
+  (87.0, Grade { name: "A-", rank: 12 }),
+  (83.0, Grade { name: "B+", rank: 11 }),
+  (80.0, Grade { name: "B", rank: 10 }),
+  (77.0, Grade { name: "B-", rank: 9 }),
+  (73.0, Grade { name: "C+", rank: 8 }),
+  (70.0, Grade { name: "C", rank: 7 }),
+  (67.0, Grade { name: "C-", rank: 6 }),
+  (63.0, Grade { name: "D+", rank: 5 }),
+  (60.0, Grade { name: "D", rank: 4 }),
+  (57.0, Grade { name: "D-", rank: 3 }),
+  (50.0, Grade { name: "F", rank: 2 }),
+  (40.0, Grade { name: "F-", rank: 1 })
+]
+
+const LOWEST : Grade = Grade { name: "F--", rank: 0 }
+
+#[doc("The grade a score from 0 to 100 earns.")]
+pub fn of_score(score: Real) : Grade = match list.find(SCALE, g => score >= g.fst) {
+  Some((_, grade)) -> grade
+  None -> LOWEST
+}
+
+#[doc("The grade a name such as `B-` gives, or km's message for a name that is none.")]
+pub fn parse(name: String) : Result[Grade, String] {
+  let grades = (SCALE | .snd) ++ [LOWEST]
+  match list.find(grades, g => g.name == name) {
+    Some(grade) -> Ok(grade)
+    None -> Err(
+      "unknown grade '#{name}' — valid grades: #{string.join(grades | .name, ", ")}"
+    )
+  }
+}
+
+#[doc("A score and the grade it earns.")]
+pub type Graded = { score: Real, grade: Grade }
+
+#[doc("A score with the grade it earns.")]
+pub fn graded(score: Real) : Graded = Graded { score: score, grade: of_score(score) }
+
+#[doc("A score to some decimals, `-` when there is none.")]
+pub fn score_text(g: Option[Graded], decimals: Int) : String =
+  (g |> option.map(x => real.to_fixed(x.score, decimals))) ?? "-"
+
+#[doc("A grade, `-` when there is none.")]
+pub fn grade_text(g: Option[Graded]) : String = (g |> option.map(.grade.name)) ?? "-"
+
+#[doc("A real with its sign, as Rust's `{:+}` writes it.")]
+pub fn signed(x: Real, decimals: Int) : String {
+  let t = real.to_fixed(x, decimals)
+  if string.starts_with(t, "-") { t } else { "+" ++ t }
+}

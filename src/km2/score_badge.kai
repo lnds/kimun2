@@ -1,0 +1,102 @@
+# A badge of the score for a README: a self-contained SVG in the flat
+# style of shields.io, or the JSON its endpoint badge reads.
+
+import encoding.json
+import encoding.json_bind.{JObj, JStr, JNum}
+import fs.file
+import math.real
+import km2.score_grade.{Graded}
+import km2.selection
+
+const LABEL : String = "km score"
+
+# The colour of a grade by its letter, as shields.io names it and as its
+# flat badges paint it.
+fn colour(g: Option[Graded]) : (String, String) = match g {
+  None -> ("lightgrey", "#9f9f9f")
+  Some(x) -> match string.slice(x.grade.name, 0, 1) {
+    "A" -> ("brightgreen", "#4c1")
+    "B" -> ("green", "#97ca00")
+    "C" -> ("yellow", "#dfb317")
+    "D" -> ("orange", "#fe7d37")
+    _ -> ("red", "#e05d44")
+  }
+}
+
+fn message(g: Option[Graded]) : String = match g {
+  None -> "not graded"
+  Some(x) -> "#{x.grade.name} #{real.to_fixed(x.score, 1)}"
+}
+
+#[doc("The JSON of a shields.io endpoint badge.")]
+pub fn endpoint(g: Option[Graded]) : String =
+  json.json_encode_pretty(
+    JObj([
+      ("schemaVersion", JNum(1)),
+      ("label", JStr(LABEL)),
+      ("message", JStr(message(g))),
+      ("color", JStr(colour(g).fst))
+    ]),
+    2
+  )
+    ++ "\n"
+
+# The tenths of a pixel a character takes in 11px Verdana, about.
+fn tenths(c: Char) : Int =
+  if list.contains(['i', 'l', '.', ' '], c) {
+    35
+  } else if c == '+' or c == '-' or char.is_digit(c) or char.is_upper(c) {
+    75
+  } else {
+    65
+  }
+
+fn text_width(s: String) : Int = (sum(chars(s) | tenths) + 9) / 10
+
+#[doc("A flat badge as an SVG that needs nothing else to render.")]
+pub fn svg(g: Option[Graded]) : String {
+  let says = message(g)
+  let left = text_width(LABEL) + 10
+  let right = text_width(says) + 10
+  let width = left + right
+  let text =
+    (x: Int, s: String) => "<text x=\"#{x}\" y=\"150\" fill=\"#010101\" fill-opacity=\".3\" transform=\"scale(.1)\">#{s}</text><text x=\"#{x}\" y=\"140\" transform=\"scale(.1)\">#{s}</text>"
+  string.join(
+    [
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"#{width}\" height=\"20\" role=\"img\" aria-label=\"#{LABEL}: #{says}\"><title>#{LABEL}: #{says}</title>",
+      "<linearGradient id=\"s\" x2=\"0\" y2=\"100%\"><stop offset=\"0\" stop-color=\"#bbb\" stop-opacity=\".1\"/><stop offset=\"1\" stop-opacity=\".1\"/></linearGradient>",
+      "<clipPath id=\"r\"><rect width=\"#{width}\" height=\"20\" rx=\"3\" fill=\"#fff\"/></clipPath>",
+      "<g clip-path=\"url(#r)\"><rect width=\"#{left}\" height=\"20\" fill=\"#555\"/><rect x=\"#{left}\" width=\"#{right}\" height=\"20\" fill=\"#{colour(g).snd}\"/><rect width=\"#{width}\" height=\"20\" fill=\"url(#s)\"/></g>",
+      "<g fill=\"#fff\" text-anchor=\"middle\" font-family=\"Verdana,Geneva,DejaVu Sans,sans-serif\" font-size=\"110\">",
+      text(left * 5, LABEL),
+      text(left * 10 + right * 5, says),
+      "</g></svg>\n"
+    ],
+    ""
+  )
+}
+
+fn is_json(p: String) : Bool = match selection.extension(p) {
+  Some(ext) -> string.to_lower(ext) == "json"
+  None -> false
+}
+
+# km ends the reason with the number the system gives the error.
+fn unwritable(p: String, reason: String) : String =
+  "cannot write #{p}: #{string.drop_prefix(reason, p ++ ": ") ?? reason}"
+
+#[doc("Writes the badge of a score to `p`: the endpoint JSON when the name ends in `.json`, an SVG otherwise; says on stderr how to use it.")]
+pub fn write(p: String, g: Option[Graded]) : Result[Unit, String] / File + Stderr {
+  let as_json = is_json(p)
+  let text = if as_json { endpoint(g) } else { svg(g) }
+  let written = file.write(p, text) |> result.map_err(e => unwritable(p, e))
+  written!
+  Stderr.eprint(
+    if as_json {
+      "Badge written to #{p}. Serve it and use https://img.shields.io/endpoint?url=<its URL>"
+    } else {
+      "Badge written to #{p}. In a README: [![km score](#{p})](https://kimun.tools)"
+    }
+  )
+  Ok(())
+}

@@ -1,0 +1,174 @@
+import fs.dir
+import fs.file
+import path
+import km2.cli
+import km2.git
+
+fn scratch() : String / File + Env + Process =
+  string.trim(git.run_program("mktemp", ["-d", path.join(dir.temp_dir(), "km2-test.XXXXXX")]) ?? "")
+
+fn removed(root: String) : Unit / Process = git.run_program("rm", ["-rf", root]) |> ignore
+
+fn put(root: String, rel: String, text: String) : Unit / File + Process {
+  let p = path.join(root, rel)
+  git.run_program("mkdir", ["-p", path.dirname(p)]) |> ignore
+  file.write(p, text) |> ignore
+}
+
+fn git_in(root: String, args: [String]) : String / Process =
+  git.run_program(
+    "git",
+    [
+      "-C",
+      root,
+      "-c",
+      "user.email=t@example.com",
+      "-c",
+      "user.name=t",
+      "-c",
+      "commit.gpgsign=false",
+      ...args
+    ]
+  ) ?? ""
+
+fn commit(root: String) : Unit / Process {
+  git_in(root, ["add", "-A"]) |> ignore
+  git_in(root, ["commit", "-qm", "c"]) |> ignore
+}
+
+fn healthy(name: String) : String =
+  "pub fn #{name}(a: u32, b: u32) -> u32 {\n    let sum = a + b;\n    sum * 2\n}\n\npub fn #{name}_twice(a: u32) -> u32 {\n    a + a\n}\n"
+
+fn tangled() : String / File = ok(file.read("fixtures/score/same/tangle.rs")) ?? ""
+
+# A committed repository with a healthy file and a tangled one.
+fn repository() : String / File + Env + Process {
+  let root = scratch()
+  git_in(root, ["init", "-q"]) |> ignore
+  put(root, "good.rs", healthy("good"))
+  put(root, "tangle.rs", tangled())
+  commit(root)
+  root
+}
+
+type Run = { code: Int, out: String, err: String }
+
+fn quiet(argv: [String]) : Run = handle {
+  handle {
+    cli.run(argv)
+  } with Stdout([]) {
+    print(s, resume) -> resume((), [...state, s])
+    return(code) -> (code, state)
+  }
+} with Stderr([]) {
+  eprint(s, resume) -> resume((), [...state, s])
+  is_tty(resume) -> resume(false, state)
+  return(pair) -> Run {
+    code: pair.fst,
+    out: string.join(pair.snd, "\n"),
+    err: string.join(state, "\n")
+  }
+}
+
+fn changed_gate(root: String) : Run =
+  quiet(
+    ["score", root, "--trend", "--fail-if-worse", "--gate-scope", "changed", "--format", "json"]
+  )
+
+test "a tracked file that .gitignore matches is read on neither side" {
+  let root = repository()
+  put(root, "gen/out.rs", healthy("a") ++ healthy("b") ++ healthy("c"))
+  put(root, ".gitignore", "gen/\n")
+  git_in(root, ["add", "-f", "gen/out.rs"]) |> ignore
+  commit(root)
+  let r = quiet(["score", root, "--trend", "--fail-if-worse", "--format", "terse"])
+  assert ((r.code, r.out, r.err)) == ((0, "+0.00", ""))
+  removed(root)
+}
+
+test "a tracked file that .gitignore matches does not hide an increase of duplication" {
+  let root = repository()
+  put(root, "gen/one.rs", tangled())
+  put(root, "gen/two.rs", tangled())
+  put(root, ".gitignore", "gen/\n")
+  git_in(root, ["add", "-f", "gen"]) |> ignore
+  commit(root)
+  put(root, "copy.rs", tangled())
+  assert quiet(["dups", root, "--fail-on-increase", "HEAD", "--format", "terse"]).code == 1
+  removed(root)
+}
+
+test "--no-gitignore reads what .gitignore leaves out, and still honors .ignore" {
+  let root = repository()
+  put(root, "gen/out.rs", healthy("out"))
+  put(root, "kept/k.rs", healthy("k"))
+  put(root, ".gitignore", "gen/\n")
+  put(root, ".ignore", "kept/\n")
+  let files = (args: [String]) => quiet(["score", root, "--format", "short", ...args]).out
+  assert string.contains(files([]), " files:2 ")
+  assert string.contains(files(["--no-gitignore"]), " files:3 ")
+  removed(root)
+}
+
+test "a file moved without telling git keeps the score it had" {
+  let root = repository()
+  git.run_program("mv", [path.join(root, "good.rs"), path.join(root, "moved here.rs")]) |> ignore
+  put(root, "moved here.rs", healthy("good") ++ "// moved\n")
+  let r = changed_gate(root)
+  assert r.code == 0
+  assert string.contains(r.out, "\"path\": \"moved here.rs\"")
+  assert not string.contains(r.out, "\"before\": null")
+  removed(root)
+}
+
+test "the changed gate writes nothing in the repository" {
+  let root = repository()
+  put(root, "new.rs", healthy("new"))
+  let state = () => (git_in(root, ["status", "--porcelain"]), git_in(root, ["count-objects"]))
+  let before = state()
+  assert changed_gate(root).code == 0
+  assert state() == before
+  removed(root)
+}
+
+test "a changed file that got worse fails the gate by its name" {
+  let root = repository()
+  put(root, "good.rs", healthy("good") ++ tangled())
+  let r = changed_gate(root)
+  assert r.code == 1
+  assert string.starts_with(r.err, "error: quality gate failed:\n  good.rs dropped 100.00 → ")
+  removed(root)
+}
+
+test "code that cannot be read is an error, not nothing to grade" {
+  let root = scratch()
+  put(root, "a.rs", healthy("a"))
+  git.run_program("chmod", ["000", path.join(root, "a.rs")]) |> ignore
+  let readable = result.is_ok(file.read(path.join(root, "a.rs")))
+  let r = quiet(["score", root])
+  # Root reads a file whatever its mode says.
+  assert readable or r.code == 1
+  assert readable
+    or string.ends_with(
+      r.err,
+      "error: cannot grade: the code could not be read (unreadable files: 1)"
+    )
+  removed(root)
+}
+
+test "an option that needs another one is a usage error without it" {
+  let code = (args: [String]) => quiet(["score", "fixtures/empty", ...args]).code
+  assert code(["--fail-if-worse"]) == cli.USAGE_ERROR
+  assert code(["--fail-below", "B"]) == cli.USAGE_ERROR
+  assert code(["--trend", "--gate-tolerance", "1"]) == cli.USAGE_ERROR
+  assert code(["--trend", "--fail-if-worse", "--gate-tolerance=-1"]) == cli.USAGE_ERROR
+  assert code(["--experimental", "--model", "legacy"]) == cli.USAGE_ERROR
+  assert code(["--bottom", "-1"]) == cli.USAGE_ERROR
+  assert code(["--nope", "diff"]) == cli.USAGE_ERROR
+}
+
+test "a grade km does not know fails before anything is read" {
+  let r = quiet(["score", "/nonexistent", "--trend", "--fail-below", "Z"])
+  assert r.code == 1
+  assert string.starts_with(r.err, "error: --fail-below: unknown grade 'Z'")
+}

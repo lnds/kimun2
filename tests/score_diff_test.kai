@@ -1,0 +1,193 @@
+import collections.map
+import km2.score_args
+import km2.score_diff
+import km2.score_diff.{ScoreDiff, ChangedFile, ChangedScope}
+import km2.score_diff_report
+import km2.score_gate
+import km2.score_gate.{Gate}
+import km2.score_grade
+import km2.scoring.{ProjectScore, DimensionScore}
+import km2.workdir_changes
+import km2.workdir_changes.{FileChange}
+
+# A project of one file with a score, none for nothing to grade, and the
+# scores of its dimensions.
+fn project(score: Option[Real], dimensions: [(String, Option[Real])]) : ProjectScore =
+  ProjectScore {
+    graded: score |> option.map(score_grade.graded),
+    files_analyzed: if score == None { 0 } else { 1 },
+    total_loc: if score == None { 0 } else { 10 },
+    dimensions: dimensions
+      | (d => DimensionScore {
+        name: d.fst,
+        weight: 0.5,
+        graded: d.snd |> option.map(score_grade.graded)
+      }),
+    needs_attention: []
+  }
+
+fn diff_of(before: Option[Real], after: Option[Real]) : ScoreDiff =
+  score_diff.compare("HEAD~1", project(before, []), project(after, []))
+
+fn gate(max_drop: Option[Real], fail_below: String) : Gate =
+  Gate { max_drop: max_drop, fail_below: ok(score_grade.parse(fail_below)) }
+
+fn file(path: String, before: Option[Real], after: Real) : ChangedFile =
+  ChangedFile {
+    path: path,
+    before: before,
+    after: after,
+    delta: before |> option.map(b => after - b)
+  }
+
+fn scope(files: [ChangedFile], before: Int, after: Int) : ChangedScope =
+  ChangedScope { files: files, dup_before: before, dup_after: after }
+
+test "a drop over the tolerance fails, shown with four decimals" {
+  let d = diff_of(Some(77.78), Some(77.7696))
+  assert score_gate.failure(d, gate(Some(0.01), ""))
+    == Some(
+      "quality gate failed: score dropped 77.78 → 77.77 (-0.0104), more than the 0.01 tolerance"
+    )
+  assert score_gate.failure(d, gate(Some(0.05), "")) == None
+  assert score_gate.failure(d, score_gate.NO_GATE) == None
+}
+
+test "scores are compared unrounded" {
+  assert not score_gate.worsened(77.77897, 77.77122, 0.01)
+  assert score_gate.worsened(90.0, 89.999, 0.0)
+  assert not score_gate.worsened(89.5, 90.0, 0.0)
+}
+
+test "a tolerance reads as Rust writes it" {
+  assert ([0.01, 0.5, 1.0, 100.0, 0.0, 0.00001] | score_gate.tolerance_text)
+    == ["0.01", "0.5", "1", "100", "0", "0.00001"]
+}
+
+test "a grade under the threshold fails, whatever the drop" {
+  let d = diff_of(Some(70.0), Some(70.0))
+  assert score_gate.failure(d, gate(Some(0.01), "B"))
+    == Some("quality gate failed: score C is below minimum threshold B")
+  assert score_gate.failure(d, gate(Some(0.01), "C")) == None
+}
+
+test "no gate fails with nothing to grade, and a note says so" {
+  let strict = gate(Some(0.01), "A++")
+  let deleted = diff_of(Some(90.0), None)
+  assert score_gate.failure(deleted, strict) == None
+  assert score_gate.skipped(deleted, strict, "src")
+    == Some(
+      "note: nothing to grade in src (no code files measured); --fail-if-worse and --fail-below skipped"
+    )
+  let first = diff_of(None, Some(90.0))
+  assert score_gate.failure(first, gate(Some(0.01), "")) == None
+  assert score_gate.skipped(first, strict, "src")
+    == Some(
+      "note: nothing to grade in src at HEAD~1 (no code files measured); --fail-if-worse skipped"
+    )
+  assert score_gate.skipped(diff_of(Some(80.0), Some(70.0)), strict, "src") == None
+}
+
+test "a changed file fails only when it ends below the project after a drop" {
+  let files = [
+    file("worse.rs", Some(80.0), 75.1),
+    file("noise.rs", Some(75.2), 75.195),
+    file("healthy.rs", Some(98.0), 92.0),
+    file("new.rs", None, 5.0)
+  ]
+  assert score_gate.changed_failure(scope(files, 10, 10), 0.5, Some(90.0))
+    == Some(
+      "quality gate failed:\n  worse.rs dropped 80.00 → 75.10 (-4.9000), below the project score 90.00 and more than the 0.5 tolerance"
+    )
+  assert score_gate.changed_failure(scope(files, 10, 10), 0.5, None) == None
+}
+
+test "duplicated lines that grow fail the changed gate, also with nothing graded at the ref" {
+  let grown = scope([], 0, 44)
+  let reason = Some("quality gate failed:\n  duplicated lines grew 0 → 44 (+44)")
+  assert score_gate.changed_failure(grown, 0.5, None) == reason
+  assert score_gate.changed_failure(scope([], 44, 0), 0.5, None) == None
+  let d = ScoreDiff { ...diff_of(None, Some(90.0)), changed: Some(grown) }
+  assert score_gate.failure(d, gate(Some(0.5), "")) == reason
+  assert score_gate.skipped(d, gate(Some(0.5), ""), "src") == None
+}
+
+test "changes pair with their scores, the worst drop first and new files last" {
+  let changes = [
+    FileChange { path: "new.rs", old_path: None },
+    FileChange { path: "better.rs", old_path: Some("better.rs") },
+    FileChange { path: "moved.rs", old_path: Some("old.rs") },
+    FileChange { path: "README.md", old_path: Some("README.md") }
+  ]
+  let before = map.from([("better.rs", 60.0), ("old.rs", 80.0)])
+  let after = map.from([("better.rs", 65.0), ("moved.rs", 72.0), ("new.rs", 90.0)])
+  assert score_diff.changed_files(changes, before, after)
+    == [
+      file("moved.rs", Some(80.0), 72.0),
+      file("better.rs", Some(60.0), 65.0),
+      file("new.rs", None, 90.0)
+    ]
+}
+
+test "a listing of changes: renames keep where the file was, deletions are left out" {
+  let listing =
+    "M\u{0}a.rs\u{0}R087\u{0}old name.rs\u{0}ñ \"1\".rs\u{0}D\u{0}gone.rs\u{0}A\u{0}new.rs\u{0}T\u{0}link.rs\u{0}"
+  assert workdir_changes.parse(listing)
+    == [
+      FileChange { path: "a.rs", old_path: Some("a.rs") },
+      FileChange { path: "ñ \"1\".rs", old_path: Some("old name.rs") },
+      FileChange { path: "new.rs", old_path: None },
+      FileChange { path: "link.rs", old_path: Some("link.rs") }
+    ]
+  assert workdir_changes.parse("") == []
+}
+
+test "a delta that rounds to zero has no sign" {
+  assert score_diff_report.shown_delta(Some(-0.004), 2) == "\x1b[33m 0.00\x1b[0m"
+  assert score_diff_report.shown_delta(Some(-0.0123), 2) == "\x1b[31m-0.01\x1b[0m"
+  assert score_diff_report.shown_delta(Some(2.0), 1) == "\x1b[32m+2.0\x1b[0m"
+  assert score_diff_report.shown_delta(None, 1) == "-"
+}
+
+test "the overall line shows a grade once when it did not change" {
+  let line = (b: Option[Real], a: Option[Real]) => score_diff_report.overall_line(diff_of(b, a))
+  assert string.ends_with(line(Some(80.0), Some(81.0)), "Grade: B")
+  assert string.ends_with(line(Some(70.0), Some(80.0)), "Grade: C → B")
+  assert line(Some(70.0), None) == " Overall Score: 70.00 → -  (-)  Grade: C → -"
+}
+
+test "a dimension missing on one side is noted for that side" {
+  let all = project(Some(90.0), [("Halstead Effort", Some(90.0))])
+  let none = project(Some(90.0), [("Halstead Effort", None)])
+  let notes = (b: ProjectScore, a: ProjectScore) => score_diff_report.dimension_notes(
+    score_diff.compare("HEAD", b, a)
+  )
+  let note = "Halstead Effort not measured; its weight is spread over the other dimensions."
+  assert notes(none, none) == [note]
+  assert notes(all, none) == ["After: #{note}"]
+  assert notes(none, all) == ["Before: #{note}"]
+  assert notes(all, all) == []
+}
+
+fn line(argv: [String]) : [String] = score_args.rewritten(argv).argv
+
+test "--trend without a ref is HEAD" {
+  assert line(["score", "--trend"]) == ["score", "--trend=HEAD"]
+  assert line(["score", "--trend", "--format", "json", "src"])
+    == ["score", "--trend=HEAD", "--format", "json", "src"]
+  assert line(["score", "--trend", "main", "src"]) == ["score", "--trend=main", "src"]
+  assert line(["score", "--", "--trend"]) == ["score", "--", "--trend"]
+  assert line(["dups", "--trend"]) == ["dups", "--trend"]
+}
+
+test "`score diff` is a command of its own, and what comes before it is dropped" {
+  assert line(["score", "diff", "--format", "json", "src"])
+    == [score_args.DIFF, "--format", "json", "src"]
+  assert line(["score", "--format", "terse", "src", "diff"]) == [score_args.DIFF]
+  assert score_args.rewritten(["score", "src", "diff"]).parent == Some(["score", "src"])
+  assert line(["score", "--exclude-dir", "diff", "src"])
+    == ["score", "--exclude-dir", "diff", "src"]
+  assert line(["score", "./diff"]) == ["score", "./diff"]
+  assert line(["score", "help", "diff"]) == [score_args.DIFF, "--help"]
+  assert line(["score", "--help", "diff"]) == ["score", "--help"]
+}

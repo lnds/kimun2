@@ -1,0 +1,110 @@
+# The gates of `--trend` over a score compared with a git ref: how far it
+# may drop and the grade it may not fall below.
+
+import math.real
+import km2.score_diff.{ScoreDiff, ChangedScope, ChangedFile}
+import km2.score_grade
+import km2.score_grade.{Grade, Graded}
+
+#[doc("The drop that fails, over the project or over the changed files when the comparison has them, and the grade below which the score fails.")]
+pub type Gate = { max_drop: Option[Real], fail_below: Option[Grade] }
+
+#[doc("No gate.")]
+pub const NO_GATE : Gate = Gate { max_drop: None, fail_below: None }
+
+# A real without an exponent and without the zeros that end it.
+fn unscaled(x: Real) : String {
+  let digits = string.replace(real.to_fixed(x, 20), "0", " ")
+  string.replace(string.trim_right(digits), " ", "0")
+}
+
+#[doc("A tolerance as Rust's `{}` writes it: no fraction for a whole number, never an exponent.")]
+pub fn tolerance_text(x: Real) : String {
+  let t = real_to_string(x)
+  if string.contains(t, "e") { unscaled(x) } else { string.drop_suffix(t, ".0") ?? t }
+}
+
+#[doc("Whether a score dropped by more than the tolerance: the scores are compared unrounded, since rounding first would fail a smaller drop that crosses a rounding boundary.")]
+pub fn worsened(before: Real, after: Real, tolerance: Real) : Bool = before - after > tolerance
+
+# The delta takes four decimals, so that a drop just over the tolerance
+# never reads as equal to it.
+fn dropped(before: Real, after: Real) : String =
+  "dropped #{real.to_fixed(before, 2)} → #{real.to_fixed(after, 2)} (#{score_grade.signed(after - before, 4)})"
+
+fn project_drop(d: ScoreDiff, tolerance: Real) : Option[String] =
+  match (d.before.graded, d.after.graded) {
+    (Some(b), Some(a)) if worsened(b.score, a.score, tolerance) -> Some(
+      "quality gate failed: score #{dropped(b.score, a.score)}, more than the #{tolerance_text(tolerance)} tolerance"
+    )
+    _ -> None
+  }
+
+# A file fails when it ends below the project's score at the ref after
+# dropping more than the tolerance: one above it may lose points freely.
+fn file_drop(f: ChangedFile, tolerance: Real, baseline: Option[Real]) : [String] =
+  match (f.before, baseline) {
+    (Some(before), Some(base)) if f.after < base and worsened(before, f.after, tolerance) -> [
+      "#{f.path} #{dropped(before, f.after)}, below the project score #{real.to_fixed(base, 2)} and more than the #{tolerance_text(tolerance)} tolerance"
+    ]
+    _ -> []
+  }
+
+#[doc("Why the changed files fail the gate, if they do: each that dropped, and duplicated lines that grew. `baseline` is the project's score at the ref.")]
+pub fn changed_failure(s: ChangedScope, tolerance: Real, baseline: Option[Real]) : Option[String] {
+  let files = s.files || (f => file_drop(f, tolerance, baseline))
+  let grown = s.dup_after - s.dup_before
+  let lines =
+    if grown > 0 {
+      ["duplicated lines grew #{s.dup_before} → #{s.dup_after} (+#{grown})"]
+    } else {
+      []
+    }
+  match files ++ lines {
+    [] -> None
+    reasons -> Some("quality gate failed:\n  #{string.join(reasons, "\n  ")}")
+  }
+}
+
+fn drop_failure(d: ScoreDiff, gate: Gate) : Option[String] {
+  let tolerance = gate.max_drop!
+  match d.changed {
+    Some(scope) -> changed_failure(scope, tolerance, d.before.graded |> option.map(.score))
+    None -> project_drop(d, tolerance)
+  }
+}
+
+fn grade_failure(after: Graded, gate: Gate) : Option[String] {
+  let least = gate.fail_below!
+  if after.grade.rank < least.rank {
+    Some("quality gate failed: score #{after.grade.name} is below minimum threshold #{least.name}")
+  } else {
+    None
+  }
+}
+
+#[doc("The gate that fails, if any. With nothing to grade now none does; with nothing graded at the ref there is no drop to measure, but duplicated lines that grew still fail.")]
+pub fn failure(d: ScoreDiff, gate: Gate) : Option[String] {
+  let after = d.after.graded!
+  drop_failure(d, gate) |> option.or_else(() => grade_failure(after, gate))
+}
+
+# Whether the comparison had what the drop gate reads.
+fn compared(d: ScoreDiff) : Bool =
+  if d.changed == None { d.delta != None } else { d.after.graded != None }
+
+#[doc("A note naming the gates that had nothing to grade in `target`, now or at the ref, so that one that passes for that reason says so.")]
+pub fn skipped(d: ScoreDiff, gate: Gate, target: String) : Option[String] {
+  let ungraded = d.after.graded == None
+  let drop = if gate.max_drop != None and (not compared(d)) { ["--fail-if-worse"] } else { [] }
+  let below = if gate.fail_below != None and ungraded { ["--fail-below"] } else { [] }
+  match drop ++ below {
+    [] -> None
+    flags -> {
+      let place = if ungraded { target } else { "#{target} at #{d.git_ref}" }
+      Some(
+        "note: nothing to grade in #{place} (no code files measured); #{string.join(flags, " and ")} skipped"
+      )
+    }
+  }
+}

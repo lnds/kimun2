@@ -4,11 +4,13 @@ Code metrics over syntax trees: the successor of [km (Kimün)](https://github.co
 
 km2 aims to be a drop-in replacement for `km`: the same commands, flags, output formats, JSON schema and `.kimun.toml`, with better measurements wherever a syntax tree sees what a lexical reader cannot. Until it reaches parity, `km` remains the tool to use.
 
-Status: `loc`, `indent`, `dups`, `churn`, `age`, `authors` and `tc` are ported, with every flag and format of their `km` counterparts. `cycom`, `cogcom`, `hal`, `mi`, `miv` and `smells` are ported for Rust, Elixir and Kaikai, which km2 parses; `km cycom`, `km cogcom`, `km hal`, `km mi`, `km miv` and `km smells` also measure some thirty other languages, which km2 leaves out until it vendors their grammars. The other commands are not implemented yet.
+Status: `loc`, `indent`, `dups`, `churn`, `age`, `authors` and `tc` are ported, with every flag and format of their `km` counterparts. `cycom`, `cogcom`, `hal`, `mi`, `miv`, `smells` and `score` are ported for Rust, Elixir and Kaikai, which km2 parses; `km cycom`, `km cogcom`, `km hal`, `km mi`, `km miv`, `km smells` and `km score` also measure some thirty other languages, which km2 leaves out until it vendors their grammars. The other commands are not implemented yet.
+
+`score` grades a project on the files it parses alone: in a repository that mixes languages the grade is that of its Rust, Elixir and Kaikai code, and in one with none of them there is nothing to grade, so `--fail-below` and `--fail-if-worse` pass with a note. Keep those gates on `km` for the other languages.
 
 ## Building
 
-Requires the latest release of kaikai and of `km` (`make toolchain` prints the versions it finds), `jq` for the quality gate, and `git` for `loc --by-author`, `dups --fail-on-increase`, `churn`, `age`, `authors` and `smells --since-ref`.
+Requires the latest release of kaikai and of `km` (`make toolchain` prints the versions it finds), `jq` for the quality gate, and `git` for `loc --by-author`, `dups --fail-on-increase`, `churn`, `age`, `authors`, `smells --since-ref`, `score --trend` and `score diff`.
 
 ```sh
 make build   # ./km2
@@ -16,6 +18,9 @@ make test
 make ci      # format, lint, build, tests, quality gate with km and km2, differential tests against km
 make diff-km-slow  # differential tests too slow for ci: `authors .` on this repository, vendored parsers included
 make corpus  # the language corpus: fetch and compare with km (network, several GB)
+make diff-matrix CASES=score  # the differential cases of one command
+make score-files DIR=src FILTERS="--include-ext kai"  # `score` file by file against km, each difference traced to its metric
+make bench DIR=src ARGS="score --include-ext kai"  # time and memory of a command against km
 ```
 
 The language corpus, `tests/corpus/repos.tsv`, lists two real repositories per language, each pinned by commit. `tools/corpus.sh` clones them into `~/.cache/km2-corpus` (`$KM2_CORPUS`), compares `loc` on each with km, and with `files OWNER/REPO` narrows a difference down to the file.
@@ -78,6 +83,29 @@ Every value km2 reports differently from `km` because it measures better, and wh
 | `smells` | `magic_number` | the digit of an Elixir character (`?7`), and none after `?#` on its line | none for the digit; the number after `?#` | A character is no number, and `?#` opens no comment. |
 | `smells` | `magic_number` | none after the quote of a Rust lifetime on its line (`&'static str) -> u32 { wait(250) }`), and none on a line that writes `'static` twice, read as a `static` declaration | the number | The quote of a lifetime opens no literal. |
 | `smells` | `magic_number` | none in a Kaikai attribute on a code line (`#[retry(3, 250)]`) | the number | An attribute is code, as for `hal`; km reads `#` as the start of a comment. |
+| `score` | `Cognitive Complexity`, a file's `score` and `issues`, the project's `score` and `grade` | the score of km's own highest complexity | that of km2's | `score` has no scale of its own: it differs where a `cogcom` row above changes the highest complexity of a file. |
+| `score` | `Halstead Effort`; with `--experimental`, `Maintainability Index` | the score of km's own effort and volume | that of km2's | The same, for the `hal` rows above. |
+| `score` | with `--model legacy`, `Cyclomatic Complexity` and `Maintainability Index` | the score of km's own complexity and index | that of km2's | The same, for the `cycom` and `miv` rows above. |
+| `score` | `files_analyzed`, `total_loc` and every score that depends on them, `Duplication` included | the files of some thirty more languages | the Rust, Elixir and Kaikai files alone | km2 grades what it parses. It is no better measure of a repository that mixes languages: see [how far a grade moves](#how-far-a-grade-moves). |
+| `score` | `--trend` and `score diff` with `--submodules` or `[walk] submodules = true`, under the conditions of the `dups` row above | the comparison, reading each submodule at the commit the ref records | `error: --trend does not read submodules at a ref yet`, exit 1 | As for `dups --fail-on-increase`. Pinned in `tools/diff-score.sh`. |
+
+### How far a grade moves
+
+`score` in km and km2, default model, on the files both grade. Every file whose score differs was traced to its highest cognitive complexity or its Halstead effort (`make score-files`); indentation, file size and duplication are equal everywhere.
+
+| Repository | Files | km | km2 | Same score | Moved over 1 point | Most |
+|---|--:|---|---|--:|--:|--:|
+| `lnds/kimun` `src` (Rust) | 265 | 91.95 A | 92.13 A | 69 | 13 | 3.4 |
+| `rust-lang/cargo` `src` (Rust) | 253 | 70.12 C | 70.25 C | 91 | 16 | 4.0 |
+| `bevyengine/bevy` `crates` (Rust) | 1,311 | 74.04 C+ | 74.12 C+ | 526 | 115 | 37.0 |
+| `phoenixframework/phoenix` `lib` (Elixir) | 73 | 91.37 A | 91.70 A | 23 | 24 | 7.7 |
+| `plausible/analytics` `lib` (Elixir) | 536 | 95.68 A+ | 96.27 A+ | 304 | 104 | 7.0 |
+| `hexpm/hexpm` `lib` (Elixir) | 511 | 92.63 A | 92.61 A | 268 | 99 | 11.0 |
+| `lnds/kaikai` `stdlib` (Kaikai) | 95 | 86.38 B+ | 85.49 B+ | 55 | 12 | 10.2 |
+
+A project's score moves by less than one point and none of these changes its grade; one near a threshold can. A single file can move by several grades: the 37 points are `bevy_ecs/src/entity/unique_slice.rs`, where km counts the `&&` of reference types as 45 decisions and km2 counts none, and `query/filter.rs` beside it loses 25 because the functions of a `macro_rules!` body count as one, in `<file>`. A gate that holds files or a project to a fixed grade should be set again from km2's own numbers, and both sides of `--trend` measured with the same tool, as they always are.
+
+A repository that mixes languages moves by more, because km2 leaves files out: the whole of `plausible/analytics` is 94.0 A+ over 1,191 files in km and 96.2 A+ over 962 in km2.
 
 ## Known gaps
 
@@ -88,4 +116,6 @@ Where km2 does not yet behave as `km`, because kaikai or ahu lacks something it 
 | `churn`, `age`: a rename near the 50% similarity threshold | followed as libgit2 scores similarity | followed as `git log -M` scores it | km2 reads history through the `git` program; kaikai has no libgit2 binding. On `lnds/kaikai`, 5 of 879 files differ. |
 | `authors`: `last_active` of an author whose commits share one commit time | an older commit's author date (seen in `lnds/kimun` and `phoenixframework/phoenix`, one author each) | the newest commit's author date | libgit2's time sort leaves commits with the same commit time in no set order, so km may meet an older one first. |
 | `smells --since-ref` with a ref that does not resolve (`HEAD^!`, `a..b`, `@{u}` without an upstream), or one given apart from its option and starting with `-` (`--since-ref -x`) | libgit2's reason (`failed to parse revision specifier - Invalid pattern ...`), exit 1; for `--since-ref -x`, clap's usage error, exit 2 | `revspec '...' not found`, exit 1, in every one of these cases | km2 reads the repository through the `git` program: the exit code is km's and the reason is not. ahu.cli takes `-x` for the option's value, where clap takes it for an option; `--since-ref=-x` exits 1 in both. |
+| `score --gate-scope changed`: a file renamed near the 50% similarity threshold | paired with its old path as libgit2 scores similarity | paired as `git diff -M` scores it | As for `churn`: the file may be taken for a new one, which has no score to drop from, or the other way around. |
+| `score --trend`, `score diff`, `dups --fail-on-increase`: a tracked file matched by a pattern with a slash (`/build`) of the global excludes file | read on neither side | read at the ref only | `ahu.ignore` does not say where the global patterns are anchored; those of `.gitignore` and `.git/info/exclude` apply on both sides. |
 | An unknown element in a comma-separated `--kind` (`code,nope`) | `error: ...`, exit 2 | `error: ...`, exit 1 | kaikailang-org/ahu#45 |

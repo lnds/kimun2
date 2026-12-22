@@ -1,0 +1,95 @@
+# Two scores of a project compared, before and after, as a whole and file
+# by file.
+
+import collections.map
+import km2.score_grade.{Graded}
+import km2.scoring.{ProjectScore, DimensionScore, Snapshot}
+import km2.workdir_changes.{FileChange}
+
+#[doc("A dimension before and after; none on a side that nothing measured, and no delta then.")]
+pub type DimensionDelta = {
+  name: String,
+  weight: Real,
+  before: Option[Graded],
+  after: Option[Graded],
+  delta: Option[Real]
+}
+
+#[doc("A changed file's score at the ref, none for a new file, and now.")]
+pub type ChangedFile = { path: String, before: Option[Real], after: Real, delta: Option[Real] }
+
+#[doc("What `--gate-scope changed` compares: the changed files, worst drop first, and the duplicated lines.")]
+pub type ChangedScope = { files: [ChangedFile], dup_before: Int, dup_after: Int }
+
+#[doc("A project's score at a ref and now; a side with nothing to grade has none, and then there is no delta.")]
+pub type ScoreDiff = {
+  git_ref: String,
+  before: ProjectScore,
+  after: ProjectScore,
+  delta: Option[Real],
+  dimensions: [DimensionDelta],
+  changed: Option[ChangedScope]
+}
+
+fn change(before: Option[Graded], after: Option[Graded]) : Option[Real] =
+  Some((after!).score - (before!).score)
+
+fn dimension_delta(before: DimensionScore, after: DimensionScore) : DimensionDelta =
+  DimensionDelta {
+    name: before.name,
+    weight: before.weight,
+    before: before.graded,
+    after: after.graded,
+    delta: change(before.graded, after.graded)
+  }
+
+#[doc("Compares two scores of the same model.")]
+pub fn compare(git_ref: String, before: ProjectScore, after: ProjectScore) : ScoreDiff =
+  ScoreDiff {
+    git_ref: git_ref,
+    before: before,
+    after: after,
+    delta: change(before.graded, after.graded),
+    dimensions: list.zip(before.dimensions, after.dimensions)
+      | (p => dimension_delta(p.fst, p.snd)),
+    changed: None
+  }
+
+fn by_path(a: ChangedFile, b: ChangedFile) : Int =
+  if a.path < b.path { -1 } else if b.path < a.path { 1 } else { 0 }
+
+fn worst_drop_first(a: ChangedFile, b: ChangedFile) : Int = match (a.delta, b.delta) {
+  (Some(x), Some(y)) if x < y -> -1
+  (Some(x), Some(y)) if x > y -> 1
+  (Some(_), None) -> -1
+  (None, Some(_)) -> 1
+  _ -> by_path(a, b)
+}
+
+fn paired(
+  c: FileChange,
+  before: Map[String, Real],
+  after: Map[String, Real]
+) : Option[ChangedFile] {
+  let now = map.get(after, c.path)!
+  let was = c.old_path |> option.and_then(p => map.get(before, p))
+  let delta = was |> option.map(b => now - b)
+  Some(ChangedFile { path: c.path, before: was, after: now, delta: delta })
+}
+
+#[doc("Pairs each change with the file's scores on both sides, keyed by path from the root of the repository; a file without a score now is left out.")]
+pub fn changed_files(
+  changes: [FileChange],
+  before: Map[String, Real],
+  after: Map[String, Real]
+) : [ChangedFile] =
+  changes
+    || (c => match paired(c, before, after) {
+      Some(f) -> [f]
+      None -> []
+    })
+    |> list.sort_by(worst_drop_first)
+
+#[doc("The scores of a snapshot's files by the path `key` gives each.")]
+pub fn scores_by(s: Snapshot, key: (String) -> String) : Map[String, Real] =
+  s.files |> list.foldl(%{}, (m, f) => map.put(m, key(f.path), f.score))

@@ -1,0 +1,197 @@
+import km2.score_badge
+import km2.score_curves
+import km2.score_grade
+import km2.score_report
+import km2.scoring
+import km2.scoring.{FileMetrics, Measured, Snapshot, ScoreCogcom, ScoreCogcom035, ScoreLegacy, ScoreExperimental}
+
+fn close(a: Real, b: Real) : Bool = a - b < 0.000000001 and b - a < 0.000000001
+
+# A file with every metric at its best.
+fn healthy(path: String, loc: Int) : FileMetrics =
+  FileMetrics {
+    path: path,
+    shown: path,
+    loc: loc,
+    cognitive: Some(0),
+    cyclomatic: Some(1),
+    mi: Some(120.0),
+    mi_vs: Some(80.0),
+    stddev: Some(0.5),
+    effort: Some(10.0)
+  }
+
+fn measured(files: [FileMetrics], dup_percent: Real) : Measured =
+  Measured { files: files, dup_percent: dup_percent, duplicated_lines: 0 }
+
+fn project(s: Snapshot) : Real = (s.score.graded |> option.map(.score)) ?? (-1.0)
+
+fn dimension(s: Snapshot, name: String) : Option[Real] =
+  list.find(s.score.dimensions, d => d.name == name)
+    |> option.and_then(.graded)
+    |> option.map(.score)
+
+test "each grade starts at its score" {
+  let names = [97.0, 96.9, 93.0, 90.0, 87.0, 83.0, 80.0, 77.0, 73.0, 70.0, 67.0, 63.0, 60.0, 57.0]
+    | (s => score_grade.of_score(s).name)
+  assert names
+    == ["A++", "A+", "A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "D-"]
+  assert ([50.0, 40.0, 39.9, 0.0] | (s => score_grade.of_score(s).name))
+    == ["F", "F-", "F--", "F--"]
+}
+
+test "a grade is read by its name, and ranks by how good it is" {
+  let rank = (name: String) => (ok(score_grade.parse(name)) |> option.map(.rank)) ?? (-1)
+  assert (["A++", "B-", "F", "F--"] | rank) == [15, 9, 2, 0]
+  assert score_grade.parse("b")
+    == Err(
+      "unknown grade 'b' — valid grades: A++, A+, A, A-, B+, B, B-, C+, C, C-, D+, D, D-, F, F-, F--"
+    )
+}
+
+test "a curve is flat outside its breakpoints and straight between them" {
+  let at = (x: Real) => score_curves.at(x, score_curves.COGNITIVE)
+  assert ([0.0, 4.0, 9.0, 14.0, 24.0, 50.0, 100.0, 500.0] | at)
+    == [100.0, 100.0, 85.0, 65.0, 35.0, 5.0, 0.0, 0.0]
+  assert at(19.0) == 50.0
+}
+
+test "effort is scored per code line, and neither good nor bad without any" {
+  assert score_curves.effort(500000.0, 100) == 70.0
+  assert score_curves.effort(0.0, 100) == 50.0
+  assert score_curves.effort(1000.0, 0) == 50.0
+}
+
+test "a worse metric never scores higher" {
+  let xs = [0..400] | (n => int_to_real(n) / 7.0)
+  let falls = (c: score_curves.Curve) => list.all(
+    xs,
+    x => score_curves.at(x + 1.0, c) <= score_curves.at(x, c)
+  )
+  let rises = (c: score_curves.Curve) => list.all(
+    xs,
+    x => score_curves.at(x + 1.0, c) >= score_curves.at(x, c)
+  )
+  assert list.all(
+    [
+      score_curves.COGNITIVE,
+      score_curves.DUPLICATION,
+      score_curves.INDENT,
+      score_curves.EFFORT,
+      score_curves.SIZE,
+      score_curves.CYCLOMATIC
+    ],
+    falls
+  )
+  assert list.all([score_curves.MI, score_curves.MI_VS], rises)
+}
+
+test "the weights of every model add up to one" {
+  let total = (m: scoring.Model) => {
+    let s = scoring.snapshot(measured([], 0.0), 10, m)
+    s.score.dimensions |> list.foldl(0.0, (a, d) => a + d.weight)
+  }
+  assert list.all(
+    [ScoreCogcom, ScoreCogcom035, ScoreLegacy, ScoreExperimental],
+    m => close(total(m), 1.0)
+  )
+}
+
+test "a dimension weighs each file by its code lines" {
+  let nested = FileMetrics { ...healthy("a.rs", 30), cognitive: Some(14) }
+  let s = scoring.snapshot(measured([nested, healthy("b.rs", 10)], 0.0), 10, ScoreCogcom)
+  assert dimension(s, "Cognitive Complexity") == Some((65.0 * 30.0 + 100.0 * 10.0) / 40.0)
+  assert s.score.total_loc == 40
+}
+
+test "the experimental model takes the plain mean of the index" {
+  let dense = FileMetrics { ...healthy("a.rs", 300), mi_vs: Some(10.0) }
+  let s = scoring.snapshot(measured([dense, healthy("b.rs", 10)], 0.0), 10, ScoreExperimental)
+  assert dimension(s, "Maintainability Index") == Some(80.0)
+}
+
+test "the project takes duplication, a file's own score does not" {
+  let s = scoring.snapshot(measured([healthy("a.rs", 10)], 20.0), 10, ScoreCogcom)
+  assert dimension(s, "Duplication") == Some(40.0)
+  assert close(project(s), 100.0 - 0.21 * 60.0)
+  assert close((list.head(s.files) |> option.map(.score)) ?? 0.0, 100.0)
+}
+
+test "a metric nothing measured leaves its weight to the others" {
+  let bare = FileMetrics { ...healthy("a.rs", 10), effort: None, cognitive: Some(9) }
+  let s = scoring.snapshot(measured([bare], 0.0), 10, ScoreCogcom)
+  assert dimension(s, "Halstead Effort") == None
+  assert close(project(s), (0.32 * 85.0 + 47.0) / 0.79)
+  assert close((list.head(s.files) |> option.map(.score)) ?? 0.0, (0.32 * 85.0 + 26.0) / 0.58)
+}
+
+test "files without a code line leave nothing to grade" {
+  let s = scoring.snapshot(measured([healthy("a.rs", 0)], 0.0), 10, ScoreLegacy)
+  assert s.score.graded == None
+  assert list.all(s.score.dimensions, d => d.graded == None)
+}
+
+test "the issues of a file name each metric that scores under 60" {
+  let bad = FileMetrics {
+    ...healthy("a.rs", 1200),
+    cognitive: Some(37),
+    stddev: Some(2.44),
+    effort: Some(12000000.4),
+    mi: Some(41.26),
+    cyclomatic: Some(30),
+    mi_vs: Some(8.6)
+  }
+  let issues = (m: scoring.Model) => {
+    let s = scoring.snapshot(measured([bad], 0.0), 10, m)
+    s.score.needs_attention || (f => f.issues)
+  }
+  assert issues(ScoreCogcom)
+    == ["Cognitive: 37", "Indent: 2.4", "Effort: 12000000", "Size: 1200 LOC"]
+  assert issues(ScoreExperimental) == ["Cognitive: 37", "Indent: 2.4", "MI: 9", "Size: 1200 LOC"]
+  assert issues(ScoreLegacy)
+    == ["MI: 41.3", "Complexity: 30", "Indent: 2.4", "Effort: 12000000", "Size: 1200 LOC"]
+}
+
+test "the worst files come first, ties in walk order, as many as asked for" {
+  let of = (path: String, n: Int) => FileMetrics { ...healthy(path, 10), cognitive: Some(n) }
+  let m = measured([of("a.rs", 9), of("b.rs", 30), of("c.rs", 9), of("d.rs", 0)], 0.0)
+  let s = scoring.snapshot(m, 3, ScoreCogcom)
+  assert (s.score.needs_attention | .path) == ["b.rs", "a.rs", "c.rs"]
+  assert (s.files | .path) == ["b.rs", "a.rs", "c.rs", "d.rs"]
+}
+
+test "a model km does not know is the default" {
+  assert scoring.model_of("legacy") == ScoreLegacy
+  assert scoring.model_of("cogcom-0.35") == ScoreCogcom035
+  assert scoring.model_of("other") == ScoreCogcom
+}
+
+test "the table shortens a long path from its start and names a lone file" {
+  let long = "crates/billing/src/statements/monthly_totals.rs"
+  let s = scoring.snapshot(measured([healthy(long, 1234)], 0.0), 10, ScoreCogcom).score
+  let rows = string.lines(score_report.table(s, Some("crates")))
+  assert list.head(rows) == Some("File Score: crates")
+  assert list.contains(rows, " Total LOC:      1,234")
+  assert list.any(rows, r => string.contains(r, " ...ling/src/statements/monthly_totals.rs"))
+}
+
+test "a dimension without a score is explained under the table" {
+  assert score_report.unmeasured_note([]) == None
+  assert score_report.unmeasured_note(["File Size"])
+    == Some("File Size not measured; its weight is spread over the other dimensions.")
+  assert score_report.unmeasured_note(["A", "B", "C"])
+    == Some("A, B and C not measured; their weight is spread over the other dimensions.")
+}
+
+test "thousands are grouped" {
+  assert ([0, 999, 1000, 1234567] | score_report.thousands) == ["0", "999", "1,000", "1,234,567"]
+}
+
+test "a badge says the grade and the score, or that there is none" {
+  let g = Some(score_grade.graded(84.34))
+  assert score_badge.endpoint(g)
+    == "{\n  \"schemaVersion\": 1,\n  \"label\": \"km score\",\n  \"message\": \"B+ 84.3\",\n  \"color\": \"green\"\n}\n"
+  assert string.contains(score_badge.endpoint(None), "\"message\": \"not graded\"")
+  assert string.contains(score_badge.svg(g), "aria-label=\"km score: B+ 84.3\"")
+  assert string.contains(score_badge.svg(None), "#9f9f9f")
+}
