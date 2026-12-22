@@ -26,8 +26,11 @@ pub type Config = {
   dups_max_duplicates: Option[Int],
   dups_max_dup_ratio: Option[Real],
   submodules: Bool,
+  gitignore: Bool,
   smells_max_lines: Option[Int],
-  smells_max_params: Option[Int]
+  smells_max_params: Option[Int],
+  score_model: Option[String],
+  score_fail_below: Option[String]
 }
 
 #[doc("The configuration of a project without `.kimun.toml`.")]
@@ -45,8 +48,11 @@ pub const DEFAULT : Config = Config {
   dups_max_duplicates: None,
   dups_max_dup_ratio: None,
   submodules: false,
+  gitignore: true,
   smells_max_lines: None,
-  smells_max_params: None
+  smells_max_params: None,
+  score_model: None,
+  score_fail_below: None
 }
 
 type Table = [Pair[String, TomlValue]]
@@ -69,7 +75,7 @@ const SHAPES : [(String, [(String, Shape)])] = [
     [("separate", SFlag), ("code", STexts), ("docs", STexts), ("infra", STexts), ("data", STexts)]
   ),
   ("docs", [("covers", STextMap), ("ignore", STexts)]),
-  ("walk", [("submodules", SFlag)])
+  ("walk", [("submodules", SFlag), ("gitignore", SFlag)])
 ]
 
 fn is_text(v: TomlValue) : Bool = match v {
@@ -142,10 +148,17 @@ fn real_value(root: Table, section: String, key: String) : Option[Real] =
     _ -> None
   }
 
-fn flag(root: Table, section: String, key: String) : Bool = match value(root, section, key) {
-  Some(TBool(b)) -> b
-  _ -> false
-}
+fn text(root: Table, section: String, key: String) : Option[String] =
+  match value(root, section, key) {
+    Some(TStr(s)) -> Some(s)
+    _ -> None
+  }
+
+fn flag(root: Table, section: String, key: String, default: Bool) : Bool =
+  match value(root, section, key) {
+    Some(TBool(b)) -> b
+    _ -> default
+  }
 
 fn of_table(root: Table) : Config =
   Config {
@@ -158,7 +171,7 @@ fn of_table(root: Table) : Config =
       infra: texts(root, "kinds", "infra"),
       data: texts(root, "kinds", "data")
     },
-    separate: flag(root, "kinds", "separate"),
+    separate: flag(root, "kinds", "separate", DEFAULT.separate),
     active_days: count(root, "age", "active_days"),
     frozen_days: count(root, "age", "frozen_days"),
     tc_min_degree: count(root, "tc", "min_degree"),
@@ -166,9 +179,12 @@ fn of_table(root: Table) : Config =
     dups_min_lines: count(root, "dups", "min_lines"),
     dups_max_duplicates: count(root, "dups", "max_duplicates"),
     dups_max_dup_ratio: real_value(root, "dups", "max_dup_ratio"),
-    submodules: flag(root, "walk", "submodules"),
+    submodules: flag(root, "walk", "submodules", DEFAULT.submodules),
+    gitignore: flag(root, "walk", "gitignore", DEFAULT.gitignore),
     smells_max_lines: count(root, "smells", "max_lines"),
-    smells_max_params: count(root, "smells", "max_params")
+    smells_max_params: count(root, "smells", "max_params"),
+    score_model: text(root, "score", "model"),
+    score_fail_below: text(root, "score", "fail_below")
   }
 
 #[doc("Reads a configuration's text: `None` when it is not TOML or a value has the wrong type.")]

@@ -1,0 +1,57 @@
+# What hides a path from a walk: every ignore file, or, when what
+# `.gitignore` matches is read too, the `.ignore` files alone.
+
+import fs.file
+import path
+import ahu.ignore
+import ahu.ignore.{Stack, Matcher, Ignored, Unmatched}
+
+#[doc("The `.ignore` files in force at a directory, deepest first, each rooted at the absolute path of its own.")]
+pub type Plain = { priv root: String, priv absolute_root: String, priv files: [Matcher] }
+
+#[doc("The ignore rules in force at one directory of a walk.")]
+pub type Rules = IgnoreAll(Stack) | IgnorePlain(Plain)
+
+fn plain_file(dir: String) : Matcher / File =
+  ignore.parse(dir, ok(file.read(path.join(dir, ".ignore"))) ?? "")
+
+fn above(dir: String, acc: [String]) : [String] {
+  let up = path.dirname(dir)
+  if up == "" or up == dir { list.reverse(acc) } else { above(up, [up, ...acc]) }
+}
+
+#[doc("The rules at the root of a walk: with `gitignore`, those of `.gitignore`, `.git/info/exclude`, the global excludes file and `.ignore`; without it, those of `.ignore` alone.")]
+pub fn at_root(root: String, gitignore: Bool) : Rules / File + Env =
+  if gitignore {
+    IgnoreAll(ignore.at_root(root))
+  } else {
+    let real = ok(file.canonicalize(root)) ?? root
+    IgnorePlain(
+      Plain { root: root, absolute_root: real, files: [real, ...above(real, [])] | plain_file }
+    )
+  }
+
+fn absolute(p: Plain, at: String) : String = match string.drop_prefix(at, p.root ++ "/") {
+  Some(rest) -> path.join(p.absolute_root, rest)
+  None -> at
+}
+
+#[doc("The rules at `dir`, a child of the directory of `rules`.")]
+pub fn enter(rules: Rules, dir: String) : Rules / File = match rules {
+  IgnoreAll(s) -> IgnoreAll(ignore.enter(s, dir))
+  IgnorePlain(p) -> IgnorePlain(Plain { ...p, files: [plain_file(absolute(p, dir)), ...p.files] })
+}
+
+#[doc("Whether the rules hide `at`, a path in their directory; of the `.ignore` files, the deepest that matches decides.")]
+pub fn hides(rules: Rules, at: String, is_dir: Bool) : Bool = match rules {
+  IgnoreAll(s) -> ignore.ignored(s, at, is_dir)
+  IgnorePlain(p) -> {
+    let full = absolute(p, at)
+    let verdict = p.files
+      |> list.foldl(
+        Unmatched,
+        (v, m) => if v == Unmatched { ignore.matched(m, full, is_dir) } else { v }
+      )
+    verdict == Ignored
+  }
+}

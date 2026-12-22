@@ -7,8 +7,8 @@ import fs.dir
 import fs.dir.{DirEntry, EntryDir, EntryFile}
 import fs.file
 import path
-import ahu.ignore
-import ahu.ignore.{Stack}
+import km2.ignoring
+import km2.ignoring.{Rules}
 import km2.selection
 import km2.selection.{Filter}
 
@@ -48,7 +48,7 @@ fn in_repository(d: String) : Bool / File =
 # `in_repo`: the root lies in a repository, or a directory between the
 # root and `d` holds `.git`; a directory below that holds `.git` is then a
 # repository nested in the tree.
-fn visit_dir(w: Walk, d: String, stack: Stack, in_repo: Bool, acc: Walked) : Walked / File =
+fn visit_dir(w: Walk, d: String, rules: Rules, in_repo: Bool, acc: Walked) : Walked / File =
   match dir.list_entries(d) {
     Err(e) -> {
       let reason = string.drop_prefix(e, d ++ ": ") ?? e
@@ -56,15 +56,15 @@ fn visit_dir(w: Walk, d: String, stack: Stack, in_repo: Bool, acc: Walked) : Wal
     }
     Ok(entries) ->
       list.sort_by(entries, by_name)
-        |> list.foldl(acc, (a, e) => visit(w, d, stack, in_repo, a, e))
+        |> list.foldl(acc, (a, e) => visit(w, d, rules, in_repo, a, e))
   }
 
-fn enter(w: Walk, p: String, stack: Stack, in_repo: Bool, acc: Walked) : Walked / File {
+fn enter(w: Walk, p: String, rules: Rules, in_repo: Bool, acc: Walked) : Walked / File {
   let git = holds_git(p)
   if git and in_repo and (not w.filter.submodules) {
     Walked { ...acc, nested: [selection.relative(w.root, p), ...acc.nested] }
   } else {
-    visit_dir(w, p, ignore.enter(stack, p), in_repo or git, acc)
+    visit_dir(w, p, ignoring.enter(rules, p), in_repo or git, acc)
   }
 }
 
@@ -72,7 +72,7 @@ fn enter(w: Walk, p: String, stack: Stack, in_repo: Bool, acc: Walked) : Walked 
 fn visit(
   w: Walk,
   parent: String,
-  stack: Stack,
+  rules: Rules,
   in_repo: Bool,
   acc: Walked,
   e: DirEntry
@@ -81,14 +81,14 @@ fn visit(
   match e.kind {
     EntryDir ->
       if selection.excludes_dir(w.filter, w.exclude_tests, e.name)
-        or ignore.ignored(stack, p, true)
+        or ignoring.hides(rules, p, true)
         or list.contains(w.filter.left_out, selection.relative(w.root, p)) {
         acc
       } else {
-        enter(w, p, stack, in_repo, acc)
+        enter(w, p, rules, in_repo, acc)
       }
     EntryFile ->
-      if ignore.ignored(stack, p, false)
+      if ignoring.hides(rules, p, false)
         or selection.excludes_file(w.filter, w.root, w.exclude_tests, p) {
         acc
       } else {
@@ -114,7 +114,7 @@ pub fn files(root: String, exclude_tests: Bool, filter: Filter) : Walked / File 
     let found = visit_dir(
       w,
       r,
-      ignore.at_root(r),
+      ignoring.at_root(r, filter.gitignore),
       in_repository(real_root),
       Walked { files: [], errors: [], nested: [] }
     )

@@ -23,6 +23,22 @@ test "text that is not TOML is no configuration" {
   assert config.parse("[exclude\n") == None
 }
 
+test "the model and the gate of score are read, each on its own" {
+  let c = config.parse("[score]\nmodel = \"legacy\"\n") ?? config.DEFAULT
+  assert c.score_model == Some("legacy")
+  assert c.score_fail_below == None
+  assert (config.parse("[score]\nfail_below = \"B-\"\n") ?? config.DEFAULT).score_fail_below
+    == Some("B-")
+}
+
+test "gitignore is honored unless [walk] says otherwise" {
+  let honors = (src: String) => (config.parse(src) ?? config.DEFAULT).gitignore
+  assert honors("")
+  assert honors("[walk]\nsubmodules = true\n")
+  assert not honors("[walk]\ngitignore = false\n")
+  assert config.parse("[walk]\ngitignore = \"no\"\n") == None
+}
+
 test "the limits of smells are read, each on its own" {
   let c = config.parse("[smells]\nmax_lines = 30\n") ?? config.DEFAULT
   assert c.smells_max_lines == Some(30)
