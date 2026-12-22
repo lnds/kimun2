@@ -189,4 +189,28 @@ exit 1" "dups dup:58.3% lines:14 groups:1
 $REFUSED
 exit 1" dups --submodules --fail-on-increase HEAD~1 --format short .
 
+# Lines blamed on several authors, and when each was last active. Every
+# commit has a time of its own: km takes any of an author's commits that
+# share one, so this repository's history, rebased here and there, is
+# compared without dates (tests/diff/git.args).
+r=$TMP/authors
+mkdir -p "$r"; git_q init -q "$r"
+wrote() { # author, day of the month, file, lines
+  for i in $(seq 1 "$4"); do printf 'fn %s_%d_%d() {}\n' "$1" "$2" "$i"; done >> "$r/$3"
+  printf '// %s wrote this\n\n' "$1" >> "$r/$3"
+  git_q -C "$r" add -A
+  GIT_AUTHOR_DATE="2026-03-$2T10:00:00Z" GIT_COMMITTER_DATE="2026-04-$2T10:00:00Z" \
+    git_q -C "$r" -c user.name="$1" -c user.email="$1@example.com" commit -qm "$1 $2"
+}
+wrote ana 10 a.rs 4
+wrote bruno 11 b.rs 7
+wrote ana 12 b.rs 2
+wrote carla 13 a.rs 9
+wrote bruno 14 c.rs 1
+compare "$r" authors
+compare "$r" authors --format json
+compare "$r" authors --format terse
+compare "$r" loc --by-author
+compare "$r" loc --by-author --format json
+
 exit $status
