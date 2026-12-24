@@ -1,0 +1,169 @@
+# The outputs of `report`: a Markdown document, JSON, and the one-line
+# summaries.
+
+import encoding.json
+import encoding.json_bind.{JsonValue, JArr, JBool, JNum, JObj, JReal, JStr}
+import math.real
+import km2.dups_report
+import km2.dups_report.{Metrics}
+import km2.loc_report
+import km2.loc_report.{Counts}
+import km2.report_fold.{Sections}
+import km2.report_sections
+import km2.report_sections.{Column, Listing, text_column, number_column}
+
+#[doc("What a report was asked for: the path, the files each section lists (none for all of them), whether tests count, and the least lines of a duplicate block.")]
+pub type Asked = { path: String, top: Option[Int], include_tests: Bool, min_lines: Int }
+
+# How many files km says it lists when it lists them all: the largest
+# value of the type it counts them with, which an `Int` does not hold.
+const EVERY : String = "18446744073709551615"
+
+# The number that stands for `EVERY` in JSON until it is written.
+const EVERY_MARK : Int = -1
+
+const LOC_ABOUT : String =
+  "Physical line counts by language. Each line is classified as blank, comment, or code. Mixed lines (code + comment) count as code. Files are detected by extension or shebang."
+
+const DUPLICATION_ABOUT : String =
+  "Duplicate code detection using sliding-window fingerprinting. Identical normalized code blocks across files are grouped. High duplication suggests opportunities for refactoring shared logic."
+
+# Markdown.
+
+fn table_row(cells: [String]) : String = "| #{string.join(cells, " | ")} |"
+
+fn under(c: Column) : String {
+  let n = string.char_count(c.header)
+  if c.right { "#{string.repeat("-", n + 1)}:" } else { string.repeat("-", n + 2) }
+}
+
+# The bar parts the cells of a row, so one in a path is escaped.
+fn cell(s: String) : String = string.replace(s, "|", "\\|")
+
+fn table(columns: [Column], rows: [[String]]) : [String] = [
+  table_row(columns | .header),
+  "|#{string.join(columns | under, "|")}|",
+  ...rows | (r => table_row(r | cell))
+]
+
+fn section(title: String, about: String, body: [String]) : [String] =
+  ["", "## #{title}", "", about, "", ...body]
+
+fn count_cells(name: String, c: Counts) : [String] =
+  [name, "#{c.files}", "#{c.blank}", "#{c.comment}", "#{c.code}"]
+
+fn languages_table(languages: [(String, Counts)]) : [String] =
+  if languages == [] {
+    [loc_report.NOTHING]
+  } else {
+    let total = count_cells("Total", loc_report.total(languages | .snd)) | (c => "**#{c}**")
+    table(
+      [text_column("Language"), ...["Files", "Blank", "Comment", "Code"] | number_column],
+      (languages | (l => count_cells(l.fst, l.snd))) ++ [total]
+    )
+  }
+
+fn percent(m: Metrics) : String = "#{real.to_fixed(dups_report.percentage(m), 1)}%"
+
+fn duplication_table(m: Metrics) : [String] =
+  table([text_column("Metric"), number_column("Value")], [
+    ["Total code lines", "#{m.total_code_lines}"],
+    ["Duplicated lines", "#{m.duplicated_lines} (#{percent(m)})"],
+    ["Duplicate groups", "#{m.duplicate_groups}"],
+    ["Files with duplicates", "#{m.files_with_duplicates}"],
+    ["Largest block", "#{m.largest_block} lines"]
+  ])
+
+fn listing_section(l: Listing) : [String] {
+  let listed = list.length(l.rows)
+  let count = if listed < l.total { "top #{listed} of #{l.total}" } else { "#{l.total}" }
+  section(
+    "#{l.title} (#{count}, #{l.order})",
+    l.about,
+    if l.rows == [] { ["No data."] } else { table(l.columns, l.rows) }
+  )
+}
+
+fn options_line(a: Asked) : String {
+  let top = (a.top |> option.map(n => "#{n}")) ?? EVERY
+  let tests = if a.include_tests { "included" } else { "excluded" }
+  "**Options:** top #{top} files per section, tests #{tests}, min duplicate block #{a.min_lines} lines"
+}
+
+#[doc("The Markdown document of `km report`.")]
+pub fn markdown(a: Asked, s: Sections) : String =
+  [
+    "# Code Metrics Report",
+    "",
+    "**Path:** `#{a.path}`",
+    "",
+    options_line(a),
+    ...section("Lines of Code", LOC_ABOUT, languages_table(s.languages)),
+    ...section("Code Duplication", DUPLICATION_ABOUT, duplication_table(s.duplication)),
+    ...report_sections.listings(s, a.top) || listing_section
+  ]
+    |> string.join("\n")
+
+# JSON.
+
+fn language_entry(name: String, c: Counts) : JsonValue =
+  JObj([
+    ("name", JStr(name)),
+    ("files", JNum(c.files)),
+    ("blank", JNum(c.blank)),
+    ("comment", JNum(c.comment)),
+    ("code", JNum(c.code))
+  ])
+
+fn duplication_json(m: Metrics) : JsonValue =
+  JObj([
+    ("description", JStr(DUPLICATION_ABOUT)),
+    ("total_code_lines", JNum(m.total_code_lines)),
+    ("duplicated_lines", JNum(m.duplicated_lines)),
+    ("duplication_percentage", JReal(dups_report.percentage(m))),
+    ("duplicate_groups", JNum(m.duplicate_groups)),
+    ("files_with_duplicates", JNum(m.files_with_duplicates)),
+    ("largest_block", JNum(m.largest_block))
+  ])
+
+fn listing_json(l: Listing) : (String, JsonValue) = (
+  l.key,
+  JObj([
+    ("description", JStr(l.about)),
+    ("total_count", JNum(l.total)),
+    ("entries", JArr(l.entries))
+  ])
+)
+
+#[doc("The JSON of `km report`.")]
+pub fn to_json(a: Asked, s: Sections) : String {
+  let written = json.json_encode_pretty(
+    JObj([
+      ("path", JStr(a.path)),
+      ("top", JNum(a.top ?? EVERY_MARK)),
+      ("include_tests", JBool(a.include_tests)),
+      ("min_lines", JNum(a.min_lines)),
+      ("loc", JArr(s.languages | (l => language_entry(l.fst, l.snd)))),
+      ("duplication", duplication_json(s.duplication)),
+      ...report_sections.listings(s, a.top) | listing_json
+    ]),
+    2
+  )
+  # No string holds the key as written: its quotes would be escaped.
+  if a.top == None {
+    string.replace(written, "\"top\": #{EVERY_MARK}", "\"top\": #{EVERY}")
+  } else {
+    written
+  }
+}
+
+# One line.
+
+#[doc("The one-line summary of `--format short`.")]
+pub fn short(s: Sections) : String {
+  let total = loc_report.total(s.languages | .snd)
+  "report files:#{total.files} langs:#{list.length(s.languages)} code:#{total.code} dups:#{percent(s.duplication)}"
+}
+
+#[doc("The headline number of `--format terse`: code lines.")]
+pub fn terse(s: Sections) : String = "#{loc_report.total(s.languages | .snd).code}"

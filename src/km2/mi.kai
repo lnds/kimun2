@@ -87,13 +87,17 @@ pub fn analyze(path: String, language: String, r: Read) : Option[FileMi] {
 pub fn inputs(path: String, language: String, r: Read) : Option[Inputs] {
   let h = hal.analyze(r.tokens, r.src, r.kinds, path, language)!
   let c = cycom.analyze(path, language, r.src, r.tests, r.branches)!
-  Some(Inputs {
+  Some(inputs_of(h, c, r.kinds))
+}
+
+#[doc("What a file's index is computed from, given its Halstead and cyclomatic measures and the kinds of its lines.")]
+pub fn inputs_of(h: hal.FileHal, c: cycom.FileCycom, kinds: [LineKind]) : Inputs =
+  Inputs {
     volume: h.volume,
     complexity: c.total,
-    loc: list.count(r.kinds, k => k == Code),
-    comments: list.count(r.kinds, k => k == Comment)
-  })
-}
+    loc: list.count(kinds, k => k == Code),
+    comments: list.count(kinds, k => k == Comment)
+  }
 
 #[doc("The mean of scores, each weighted by the code lines it comes with and a score below 0 taken as 0, so that an unbounded negative index does not outweigh every other file; 0 for none.")]
 pub fn weighted_mean(scored: [(Real, Int)]) : Real {

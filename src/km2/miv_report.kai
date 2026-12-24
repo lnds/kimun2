@@ -9,7 +9,8 @@ import km2.mi_report.{fixed, left}
 import km2.miv
 import km2.miv.{FileMiv, MivLevel, MivGood, MivModerate, MivDifficult}
 
-fn label(l: MivLevel) : String = match l {
+#[doc("A band of the index as the reports name it.")]
+pub fn label(l: MivLevel) : String = match l {
   MivGood -> "good"
   MivModerate -> "moderate"
   MivDifficult -> "difficult"

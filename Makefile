@@ -6,7 +6,8 @@ KM  ?= km
 KM2 := ./km2
 
 .PHONY: build test fmt fmt-check lint toolchain gate-km gate-km2 gate \
-	diff-km diff-matrix diff-files diff-refs diff-score diff-km-slow score-files bench corpus ci
+	diff-km diff-matrix diff-files diff-refs diff-score diff-report diff-km-slow score-files report-files \
+	bench corpus ci
 
 # km2 builds with the latest kaikai and is compared with the latest km:
 # both must be installed, and the versions found are printed, not required.
@@ -44,14 +45,15 @@ gate: gate-km gate-km2
 # Differential tests: km and km2 on the same arguments, output compared
 # byte for byte (tests/diff/*.args, one argument set per line), then each
 # file of the language fixtures on its own, then the cases that need git
-# history, on repositories tools/diff-refs.sh and tools/diff-score.sh build.
+# history or a repository of their own, on those tools/diff-refs.sh,
+# tools/diff-score.sh and tools/diff-report.sh build.
 # They do not depend on each other: `make -j4 diff-km` runs them at once.
 #
 # CASES picks the argument sets by command, to try one alone:
 # `make diff-matrix CASES=score`.
 CASES ?= *
 
-diff-km: diff-matrix diff-files diff-refs diff-score
+diff-km: diff-matrix diff-files diff-refs diff-score diff-report
 
 diff-matrix: build
 	@cat tests/diff/$(CASES).args | bash tools/diff-matrix.sh $(KM2)
@@ -65,11 +67,20 @@ diff-refs: build
 diff-score: build
 	@bash tools/diff-score.sh $(KM2)
 
+diff-report: build
+	@bash tools/diff-report.sh $(KM2)
+
 # `score` compared with km file by file on a real tree, each difference
 # traced to the metric behind it:
 # `make score-files DIR=../kimun/src FILTERS="--include-ext rs"`.
 score-files:
 	@bash tools/score-files.sh --km2 $(KM2) $(DIR) $(FILTERS)
+
+# `report` compared with km the same way, each difference traced to the
+# command behind its section:
+# `make report-files DIR=../kimun/src FILTERS="--include-ext rs"`.
+report-files:
+	@bash tools/report-files.sh --km2 $(KM2) $(DIR) $(FILTERS)
 
 # Time and memory of a command against km, on the same arguments:
 # `make bench DIR=../kimun/src ARGS="score --include-ext rs"`.

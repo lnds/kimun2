@@ -11,6 +11,7 @@ import km2.indent
 import km2.loc_cli
 import km2.mi_cli
 import km2.miv_cli
+import km2.report_cli
 import km2.score_args
 import km2.score_cli
 import km2.smells_cli
@@ -35,6 +36,7 @@ pub fn application() : cli.App[File + Env + Process + Stdout + Stderr + Clock + 
     |> cli.add_command(mi_cli.command())
     |> cli.add_command(miv_cli.command())
     |> cli.add_command(smells_cli.command())
+    |> cli.add_command(report_cli.command())
     |> cli.add_command(score_cli.command())
     |> cli.add_command(score_cli.diff_command())
     |> cli.add_command(churn.command())

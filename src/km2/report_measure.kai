@@ -1,0 +1,96 @@
+# What `report` measures in a tree: each file the metrics of code read is
+# read and classified once, and parsed once when its language has a
+# grammar, for every section.
+
+import km2.churn
+import km2.cycom
+import km2.cycom.{FileCycom}
+import km2.cycom_cli
+import km2.dups
+import km2.hal
+import km2.hal.{FileHal}
+import km2.indent
+import km2.lines
+import km2.lines.{LineKind}
+import km2.loc
+import km2.loc_report.{Counts}
+import km2.mi
+import km2.miv
+import km2.ref_side
+import km2.report_fold.{FileFacts, FileBranches, FileIndex, ReportEvent, FileMeasured}
+import km2.syntax
+import km2.syntax.{Trees}
+import km2.tree_walk
+import km2.tree_walk.{Parsed}
+import km2.walk_cli.{Common}
+
+fn counts(kinds: [LineKind]) : Counts {
+  let t = lines.tally_of(kinds)
+  Counts { files: 1, blank: t.blank, comment: t.comment, code: t.code }
+}
+
+fn branches(c: FileCycom) : FileBranches =
+  FileBranches {
+    path: c.path,
+    functions: list.length(c.functions),
+    total: c.total,
+    max: c.max,
+    avg: c.avg
+  }
+
+# What either variant of the index is computed from, when the file has
+# both of its measures.
+fn index_inputs(h: Option[FileHal], c: Option[FileCycom], kinds: [LineKind]) : Option[mi.Inputs] =
+  match (h, c) {
+    (Some(volume), Some(complexity)) -> Some(mi.inputs_of(volume, complexity, kinds))
+    _ -> None
+  }
+
+# The captures of the queries, none for a file without a grammar.
+fn captured(p: Parsed) : (syntax.Captures, syntax.Captures) / Trees =
+  match Trees.captures_each(p.grammar, mi.QUERIES, p.src) {
+    [tokens, decisions] -> (tokens, decisions)
+    _ -> (syntax.NO_CAPTURES, syntax.NO_CAPTURES)
+  }
+
+# `loc` counts the inline Rust tests of a file; the other sections leave
+# them out unless tests are included.
+fn facts(w: Common, shown: String, p: Parsed) : FileFacts / Trees {
+  let text_lines = indent.lines_of(p.src)
+  let every_kind = lines.kinds_of_lines(p.spec, text_lines)
+  let tests = cycom_cli.tests_left_out(w, p)
+  let kinds = indent.masked(every_kind, tests)
+  let (tokens, decisions) = captured(p)
+  let halstead = hal.analyze(tokens, p.src, kinds, shown, p.spec.name)
+  let complexity = cycom.analyze(shown, p.spec.name, p.src, tests, syntax.listed(decisions))
+  let inputs = index_inputs(halstead, complexity, kinds)
+  FileFacts {
+    content: loc.content_hash(p.src),
+    language: p.spec.name,
+    counts: counts(every_kind),
+    lines: dups.normalized(shown, shown, text_lines, kinds),
+    indent: indent.analyze(shown, text_lines, kinds),
+    halstead: halstead,
+    branches: complexity |> option.map(branches),
+    visual_studio: inputs
+      |> option.and_then(of => mi.score(of.volume, of.complexity, of.loc))
+      |> option.map(score => FileIndex { path: shown, score: score }),
+    verifysoft: inputs
+      |> option.and_then(of => miv.index(shown, p.spec.name, of))
+      |> option.map(f => FileIndex { path: shown, score: f.score })
+  }
+}
+
+#[doc("Measures the files of a walk that the metrics of code read, one event for each in walk order.")]
+pub fn events(
+  w: Common,
+  separate: Bool
+) : [ReportEvent] / File + Env + Process + Stderr + Ffi + Spawn {
+  let repo = ok(ref_side.repository(w.root))
+  let base = ref_side.directory(w.root)
+  tree_walk.measured_all(
+    mi.QUERIES,
+    churn.measured_files(w, separate),
+    p => [FileMeasured(facts(w, indent.shown(repo, base, p.source.path), p))]
+  )
+}

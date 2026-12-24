@@ -1,0 +1,207 @@
+# The sections of `report` that list files: what each one says, the
+# columns of its table and the fields of its JSON, side by side.
+
+import encoding.json_bind.{JsonValue, JObj, JStr, JNum, JReal}
+import math.real
+import km2.cycom_report
+import km2.hal.{FileHal}
+import km2.hal_report
+import km2.indent
+import km2.indent.{FileIndent}
+import km2.mi
+import km2.mi_report
+import km2.miv
+import km2.miv_report
+import km2.report_fold.{Sections, FileBranches, FileIndex}
+
+#[doc("A column of a table: its header, and whether it aligns to the right, as numbers do.")]
+pub type Column = { header: String, right: Bool }
+
+#[doc("A column of text.")]
+pub fn text_column(header: String) : Column = Column { header: header, right: false }
+
+#[doc("A column of numbers.")]
+pub fn number_column(header: String) : Column = Column { header: header, right: true }
+
+#[doc("A section that lists files: its key in JSON, its title, the order of its files, its description, how many files it has, and the ones it shows, as rows of its table and as entries in JSON.")]
+pub type Listing = {
+  key: String,
+  title: String,
+  order: String,
+  about: String,
+  columns: [Column],
+  total: Int,
+  rows: [[String]],
+  entries: [JsonValue]
+}
+
+fn shown[r](files: [r], top: Option[Int]) : [r] = match top {
+  Some(n) -> list.take(files, n)
+  None -> files
+}
+
+fn fixed(x: Real, digits: Int) : String = real.to_fixed(x, digits)
+
+fn level(x: String) : (String, JsonValue) = ("level", JStr(x))
+
+const INDENT_ABOUT : String =
+  "Indentation complexity measures how deeply nested code is. StdDev of indentation depth per file indicates structural complexity. Higher values suggest deeply nested control flow that may be hard to follow."
+
+fn indent_entry(f: FileIndent) : JsonValue =
+  JObj([
+    ("path", JStr(f.path)),
+    ("code_lines", JNum(f.code_lines)),
+    ("stddev", JReal(f.stddev)),
+    ("max_depth", JNum(f.max_depth)),
+    ("complexity", JStr(indent.label(f.complexity)))
+  ])
+
+fn indentation(files: [FileIndent], top: Option[Int]) : Listing {
+  let listed = shown(files, top)
+  Listing {
+    key: "indent",
+    title: "Indentation Complexity",
+    order: "by stddev desc",
+    about: INDENT_ABOUT,
+    columns: [
+      text_column("File"),
+      number_column("Lines"),
+      number_column("StdDev"),
+      number_column("Max Depth"),
+      text_column("Level")
+    ],
+    total: list.length(files),
+    rows: listed
+      | (f => [
+        f.path,
+        "#{f.code_lines}",
+        fixed(f.stddev, 2),
+        "#{f.max_depth}",
+        indent.label(f.complexity)
+      ]),
+    entries: listed | indent_entry
+  }
+}
+
+const HALSTEAD_ABOUT : String =
+  "Halstead complexity metrics based on operators and operands. Volume = N * log2(n) measures implementation size. Effort = D * V estimates mental effort. Bugs = V / 3000 estimates delivered defects. Time = E / 18 estimates development time in seconds. Reference: Halstead, M.H. (1977) Elements of Software Science."
+
+fn halstead_entry(f: FileHal) : JsonValue =
+  JObj([
+    ("path", JStr(f.path)),
+    ("volume", JReal(f.volume)),
+    ("effort", JReal(f.effort)),
+    ("bugs", JReal(f.bugs)),
+    ("time", JReal(f.time))
+  ])
+
+fn halstead(files: [FileHal], top: Option[Int]) : Listing {
+  let listed = shown(files, top)
+  Listing {
+    key: "halstead",
+    title: "Halstead Complexity",
+    order: "by effort desc",
+    about: HALSTEAD_ABOUT,
+    columns: [text_column("File"), ...["Volume", "Effort", "Bugs", "Time"] | number_column],
+    total: list.length(files),
+    rows: listed
+      | (f => [
+        f.path,
+        fixed(f.volume, 1),
+        fixed(f.effort, 0),
+        fixed(f.bugs, 2),
+        hal_report.duration(f.time)
+      ]),
+    entries: listed | halstead_entry
+  }
+}
+
+const CYCLOMATIC_ABOUT : String =
+  "Cyclomatic complexity counts linearly independent paths through code. Total = sum of all function complexities. Max = highest single function. Levels: simple (1-10), moderate (11-20), complex (21-50), highly complex (>50). Reference: McCabe, T.J. (1976) A Complexity Measure."
+
+# A file's level is that of its most complex function.
+fn band(f: FileBranches) : String {
+  let scale = cycom_report.scale()
+  scale.label(f.max)
+}
+
+fn cyclomatic_entry(f: FileBranches) : JsonValue =
+  JObj([
+    ("path", JStr(f.path)),
+    ("functions", JNum(f.functions)),
+    ("total", JNum(f.total)),
+    ("max", JNum(f.max)),
+    ("avg", JReal(f.avg)),
+    level(band(f))
+  ])
+
+fn cyclomatic(files: [FileBranches], top: Option[Int]) : Listing {
+  let listed = shown(files, top)
+  Listing {
+    key: "cyclomatic",
+    title: "Cyclomatic Complexity",
+    order: "by total desc",
+    about: CYCLOMATIC_ABOUT,
+    columns: [
+      text_column("File"),
+      ...["Functions", "Total", "Max", "Avg"] | number_column,
+      text_column("Level")
+    ],
+    total: list.length(files),
+    rows: listed
+      | (f => [f.path, "#{f.functions}", "#{f.total}", "#{f.max}", fixed(f.avg, 1), band(f)]),
+    entries: listed | cyclomatic_entry
+  }
+}
+
+const VISUAL_STUDIO_ABOUT : String =
+  "Maintainability Index (Visual Studio variant). Formula: MI = max(0, (171 - 5.2*ln(V) - 0.23*G - 16.2*ln(LOC)) * 100/171). Normalized 0-100 scale, no comment weight. Thresholds: green (20+), yellow (10-19), red (0-9). Reference: Oman, P. & Hagemeister, J. (1992)."
+
+const VERIFYSOFT_ABOUT : String =
+  "Maintainability Index (Verifysoft variant with comment weight). Formula: MI = MIwoc + 50*sin(sqrt(2.46*rad(PerCM))). Unbounded scale; comment percentage boosts the score. Thresholds: good (85+), moderate (65-84), difficult (<65). Reference: verifysoft.com Maintainability Index."
+
+# A variant of the index: its key, its name, its description and the band
+# of a score.
+type Variant = { key: String, name: String, about: String, band: (Real) -> String }
+
+fn visual_studio() : Variant =
+  Variant {
+    key: "mi_visual_studio",
+    name: "Visual Studio",
+    about: VISUAL_STUDIO_ABOUT,
+    band: score => mi_report.label(mi.level_of(score))
+  }
+
+fn verifysoft() : Variant =
+  Variant {
+    key: "mi_verifysoft",
+    name: "Verifysoft",
+    about: VERIFYSOFT_ABOUT,
+    band: score => miv_report.label(miv.level_of(score))
+  }
+
+fn index_entry(v: Variant, f: FileIndex) : JsonValue =
+  JObj([("path", JStr(f.path)), ("mi_score", JReal(f.score)), level(v.band(f.score))])
+
+fn maintainability(v: Variant, files: [FileIndex], top: Option[Int]) : Listing {
+  let listed = shown(files, top)
+  Listing {
+    key: v.key,
+    title: "Maintainability Index — #{v.name}",
+    order: "by MI asc",
+    about: v.about,
+    columns: [text_column("File"), number_column("MI"), text_column("Level")],
+    total: list.length(files),
+    rows: listed | (f => [f.path, fixed(f.score, 1), v.band(f.score)]),
+    entries: listed | (f => index_entry(v, f))
+  }
+}
+
+#[doc("The sections that list files, in the order of the report, each with its first `top` files or all of them.")]
+pub fn listings(s: Sections, top: Option[Int]) : [Listing] = [
+  indentation(s.files.indent, top),
+  halstead(s.files.halstead, top),
+  cyclomatic(s.files.branches, top),
+  maintainability(visual_studio(), s.files.visual_studio, top),
+  maintainability(verifysoft(), s.files.verifysoft, top)
+]

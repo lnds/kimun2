@@ -102,9 +102,13 @@ fn fold_kinds(spec: Spec, src: String, acc: a, f: (a, LineKind) -> a) : a {
   fold_lines(lx, lines, 0, StNormal, acc, f)
 }
 
+const NO_LINES : Tally = Tally { blank: 0, comment: 0, code: 0 }
+
 #[doc("Counts the blank, comment and code lines of a source, byte order mark aside.")]
-pub fn tally(spec: Spec, src: String) : Tally =
-  fold_kinds(spec, src, Tally { blank: 0, comment: 0, code: 0 }, count)
+pub fn tally(spec: Spec, src: String) : Tally = fold_kinds(spec, src, NO_LINES, count)
+
+#[doc("Counts lines whose kinds are known.")]
+pub fn tally_of(kinds: [LineKind]) : Tally = kinds |> list.foldl(NO_LINES, count)
 
 #[doc("The kind of each of a source's lines, split already and without its byte order mark.")]
 pub fn kinds_of_lines(spec: Spec, text_lines: [String]) : [LineKind] =

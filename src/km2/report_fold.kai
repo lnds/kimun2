@@ -1,0 +1,136 @@
+# What `report` knows of a tree: each file measured is an event, and the
+# sections of the report are what a fold over those events leaves.
+
+import collections.map
+import collections.set
+import henua.aggregate
+import km2.dups
+import km2.dups.{Normalized}
+import km2.dups_report
+import km2.dups_report.{Metrics}
+import km2.hal.{FileHal}
+import km2.indent.{FileIndent}
+import km2.loc_report
+import km2.loc_report.{Counts}
+
+#[doc("A file's cyclomatic complexity as `report` lists it, without its functions.")]
+pub type FileBranches = { path: String, functions: Int, total: Int, max: Int, avg: Real }
+
+#[doc("A file's Maintainability Index, in either variant.")]
+pub type FileIndex = { path: String, score: Real }
+
+#[doc("Everything measured in a file from one read: the hash of its content, its language, its lines by kind, its code lines as duplicates are looked for, and each metric that found something to measure.")]
+pub type FileFacts = {
+  content: Int,
+  language: String,
+  counts: Counts,
+  lines: Normalized,
+  indent: Option[FileIndent],
+  halstead: Option[FileHal],
+  branches: Option[FileBranches],
+  visual_studio: Option[FileIndex],
+  verifysoft: Option[FileIndex]
+}
+
+#[doc("What happens while a tree is measured.")]
+pub type ReportEvent = FileMeasured(FileFacts)
+
+#[doc("The files each metric found something to measure in.")]
+pub type MeasuredFiles = {
+  indent: [FileIndent],
+  halstead: [FileHal],
+  branches: [FileBranches],
+  visual_studio: [FileIndex],
+  verifysoft: [FileIndex]
+}
+
+# What the events seen so far add up to, the files last to first.
+type Seen = {
+  contents: Set[Int],
+  languages: Map[String, Counts],
+  lines: [Normalized],
+  files: MeasuredFiles
+}
+
+const NOTHING_SEEN : Seen = Seen {
+  contents: set.empty(),
+  languages: %{},
+  lines: [],
+  files: MeasuredFiles {
+    indent: [],
+    halstead: [],
+    branches: [],
+    visual_studio: [],
+    verifysoft: []
+  }
+}
+
+fn with_one[r](found: Option[r], rest: [r]) : [r] = match found {
+  Some(x) -> [x, ...rest]
+  None -> rest
+}
+
+fn with_file(files: MeasuredFiles, f: FileFacts) : MeasuredFiles =
+  MeasuredFiles {
+    indent: with_one(f.indent, files.indent),
+    halstead: with_one(f.halstead, files.halstead),
+    branches: with_one(f.branches, files.branches),
+    visual_studio: with_one(f.visual_studio, files.visual_studio),
+    verifysoft: with_one(f.verifysoft, files.verifysoft)
+  }
+
+fn added(s: Seen, f: FileFacts) : Seen =
+  Seen {
+    contents: set.insert(s.contents, f.content),
+    languages: map.put(
+      s.languages,
+      f.language,
+      loc_report.add(map.get(s.languages, f.language) ?? loc_report.EMPTY, f.counts)
+    ),
+    lines: [f.lines, ...s.lines],
+    files: with_file(s.files, f)
+  }
+
+# A file whose content was measured already, under another path, is not
+# measured twice.
+fn step(s: Seen, e: ReportEvent) : Seen = match e {
+  FileMeasured(f) -> if set.contains(s.contents, f.content) { s } else { added(s, f) }
+}
+
+#[doc("The measures of a tree, section by section: languages by code lines, and the files of each metric with the worst first, ties in walk order.")]
+pub type Sections = {
+  languages: [(String, Counts)],
+  duplication: Metrics,
+  files: MeasuredFiles
+}
+
+fn highest_first[r](last_to_first: [r], key: (r) -> Real) : [r] =
+  list.reverse(last_to_first)
+    |> list.sort_by((a, b) => {
+      let (x, y) = (key(a), key(b))
+      if x > y { -1 } else if x < y { 1 } else { 0 }
+    })
+
+fn duplication(lines: [Normalized], min_lines: Int) : Metrics {
+  let total = lines |> list.foldl(0, (n, l) => n + list.length(l.numbers))
+  dups_report.metrics(total, dups.detect(lines, min_lines).groups)
+}
+
+fn worst_first(files: MeasuredFiles) : MeasuredFiles =
+  MeasuredFiles {
+    indent: highest_first(files.indent, .stddev),
+    halstead: highest_first(files.halstead, .effort),
+    branches: highest_first(files.branches, f => int_to_real(f.total)),
+    visual_studio: highest_first(files.visual_studio, f => 0.0 - f.score),
+    verifysoft: highest_first(files.verifysoft, f => 0.0 - f.score)
+  }
+
+#[doc("The sections the events of a tree add up to,looking for duplicate blocks of `min_lines` code lines or more; of the files with one same content, the first counts.")]
+pub fn sections(events: [ReportEvent], min_lines: Int) : Sections {
+  let s = aggregate.fold_events(NOTHING_SEEN, events, step)
+  Sections {
+    languages: loc_report.sort_languages(map.to_pairs(s.languages)),
+    duplication: duplication(list.reverse(s.lines), min_lines),
+    files: worst_first(s.files)
+  }
+}
