@@ -4,7 +4,7 @@ Code metrics over syntax trees: the successor of [km (Kimün)](https://github.co
 
 km2 aims to be a drop-in replacement for `km`: the same commands, flags, output formats, JSON schema and `.kimun.toml`, with better measurements wherever a syntax tree sees what a lexical reader cannot. Until it reaches parity, `km` remains the tool to use.
 
-Status: `loc`, `indent`, `dups`, `churn`, `age`, `authors` and `tc` are ported, with every flag and format of their `km` counterparts. `cycom`, `cogcom`, `hal`, `mi`, `miv`, `smells` and `score` are ported for Rust, Elixir and Kaikai, which km2 parses; `km cycom`, `km cogcom`, `km hal`, `km mi`, `km miv`, `km smells` and `km score` also measure some thirty other languages, which km2 leaves out until it vendors their grammars. The other commands are not implemented yet.
+Status: `loc`, `indent`, `dups`, `churn`, `age`, `authors` and `tc` are ported, with every flag and format of their `km` counterparts. `cycom`, `cogcom`, `hal`, `mi`, `miv`, `smells` and `score` are ported for Rust, Elixir and Kaikai, which km2 parses; `km cycom`, `km cogcom`, `km hal`, `km mi`, `km miv`, `km smells` and `km score` also measure some thirty other languages, which km2 leaves out until it vendors their grammars. `report` is ported too: its lines, duplication and indentation cover every language, and its Halstead, cyclomatic and Maintainability Index sections those three. The other commands are not implemented yet.
 
 `score` grades a project on the files it parses alone: in a repository that mixes languages the grade is that of its Rust, Elixir and Kaikai code, and in one with none of them there is nothing to grade, so `--fail-below` and `--fail-if-worse` pass with a note. Keep those gates on `km` for the other languages.
 
@@ -20,6 +20,7 @@ make diff-km-slow  # differential tests too slow for ci: `authors .` on this rep
 make corpus  # the language corpus: fetch and compare with km (network, several GB)
 make diff-matrix CASES=score  # the differential cases of one command
 make score-files DIR=src FILTERS="--include-ext kai"  # `score` file by file against km, each difference traced to its metric
+make report-files DIR=src FILTERS="--include-ext kai"  # `report` file by file against km, each difference traced to its command
 make bench DIR=src ARGS="score --include-ext kai"  # time and memory of a command against km
 ```
 
@@ -90,6 +91,11 @@ Every value km2 reports differently from `km` because it measures better, and wh
 | `score` | with `--model legacy`, `Cyclomatic Complexity` and `Maintainability Index` | the score of km's own complexity and index | that of km2's | The same, for the `cycom` and `miv` rows above. |
 | `score` | `files_analyzed`, `total_loc` and every score that depends on them, `Duplication` included | the files of some thirty more languages | the Rust, Elixir and Kaikai files alone | km2 grades what it parses. It is no better measure of a repository that mixes languages: see [how far a grade moves](#how-far-a-grade-moves). |
 | `score` | `--trend` and `score diff` with `--submodules` or `[walk] submodules = true`, under the conditions of the `dups` row above | the comparison, reading each submodule at the commit the ref records | `error: --trend does not read submodules at a ref yet`, exit 1 | As for `dups --fail-on-increase`. Pinned in `tools/diff-score.sh`. |
+| `report` | `halstead`, `mi_visual_studio`, `mi_verifysoft` | the measures of `km hal` and the indexes of its volume | those of km2 | `report` lists what `hal`, `mi` and `miv` measure: the `hal` rows above apply alike. |
+| `report` | `cyclomatic`, `mi_visual_studio`, `mi_verifysoft` | the measures of `km cycom` and the indexes of its complexity | those of km2 | The same, for the `cycom` rows above. |
+| `report` | `mi_score`, `level` of a Rust file with inline tests | the index over all the code and comment lines of the file, its tests included, though the volume and the complexity leave them out (64.6 where `km mi` says 78.5) | the index of `mi` and `miv`, without the tests; with `--include-tests` both agree | The index reads the same code for its three inputs. km's `report` disagrees with its own `mi` and `miv`; km2's does not. |
+| `report` | `total_count`, `entries` of `halstead`, `cyclomatic`, `mi_visual_studio`, `mi_verifysoft` | the files of some thirty more languages | the Rust, Elixir and Kaikai files alone | km2 lists what it parses. The lines, the duplication and the indentation cover every language, as in km. |
+| `report` | `path` of a file analyzed on its own outside a git repository | empty | the file's name | A row names its file. |
 
 ### How far a grade moves
 

@@ -1,0 +1,11 @@
+/* Counted and indented, but no language of functions or operators. */
+.cart {
+  margin: 0;
+}
+
+@media (min-width: 40em) {
+  .cart {
+    margin: 1em;
+    padding: 2em;
+  }
+}

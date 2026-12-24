@@ -8,7 +8,8 @@ import km2.history_report
 import km2.mi
 import km2.mi.{FileMi, MiLevel, MiGreen, MiYellow, MiRed}
 
-fn label(l: MiLevel) : String = match l {
+#[doc("A band of the index as the reports name it.")]
+pub fn label(l: MiLevel) : String = match l {
   MiGreen -> "green"
   MiYellow -> "yellow"
   MiRed -> "red"

@@ -1,0 +1,136 @@
+import encoding.json
+import km2.dups
+import km2.hal
+import km2.indent
+import km2.lines.{Code}
+import km2.loc_report.{Counts}
+import km2.report_fold
+import km2.report_fold.{FileFacts, FileBranches, FileIndex, FileMeasured, Sections}
+import km2.report_output
+import km2.report_output.{Asked}
+import km2.report_sections
+
+# A file of code lines, one operator and one operand in each, with the
+# totals and the scores given.
+fn facts(path: String, content: Int, text_lines: [String], total: Int, score: Real) : FileFacts {
+  let n = list.length(text_lines)
+  let kinds = list.repeat(Code, n)
+  FileFacts {
+    content: content,
+    language: "Rust",
+    counts: Counts { files: 1, blank: 0, comment: 0, code: n },
+    lines: dups.normalized(path, path, text_lines, kinds),
+    indent: indent.analyze(path, text_lines, kinds),
+    halstead: hal.measures(path, "Rust", list.repeat("+", n), text_lines),
+    branches: Some(FileBranches {
+      path: path,
+      functions: 1,
+      total: total,
+      max: total,
+      avg: int_to_real(total)
+    }),
+    visual_studio: Some(FileIndex { path: path, score: score }),
+    verifysoft: None
+  }
+}
+
+fn asked(path: String, top: Option[Int]) : Asked =
+  Asked { path: path, top: top, include_tests: false, min_lines: 6 }
+
+fn sections(files: [FileFacts]) : Sections = report_fold.sections(files | FileMeasured, 2)
+
+test "no event leaves every section empty" {
+  let s = sections([])
+  assert s.languages == []
+  assert s.files.indent == []
+  assert report_output.short(s) == "report files:0 langs:0 code:0 dups:0.0%"
+  assert report_output.terse(s) == "0"
+}
+
+test "of the files with one same content the first counts, in every section" {
+  let s = sections([
+    facts("a.rs", 1, ["x", "y"], 3, 50.0),
+    facts("b.rs", 1, ["x", "y"], 3, 50.0),
+    facts("c.rs", 2, ["z"], 1, 90.0)
+  ])
+  assert (s.languages | (l => (l.fst, l.snd.files, l.snd.code))) == [("Rust", 2, 3)]
+  assert (s.files.indent | .path) == ["a.rs", "c.rs"]
+  assert (s.files.branches | .path) == ["a.rs", "c.rs"]
+  assert s.duplication.total_code_lines == 3
+  assert s.duplication.duplicate_groups == 0
+}
+
+test "the same lines in files of different content are duplicated" {
+  let s = sections([
+    facts("a.rs", 1, ["x", "y"], 1, 50.0),
+    facts("b.rs", 2, ["x", "y"], 1, 50.0)
+  ])
+  assert s.duplication.duplicated_lines == 2
+  assert report_output.short(s) == "report files:2 langs:1 code:4 dups:50.0%"
+}
+
+test "each section lists its worst files first, ties in walk order" {
+  let s = sections([
+    facts("a.rs", 1, ["x"], 1, 90.0),
+    facts("b.rs", 2, ["x"], 7, 90.0),
+    facts("c.rs", 3, ["x"], 1, 10.0)
+  ])
+  assert (s.files.branches | .path) == ["b.rs", "a.rs", "c.rs"]
+  assert (s.files.visual_studio | .path) == ["c.rs", "a.rs", "b.rs"]
+  assert s.files.verifysoft == []
+}
+
+fn cyclomatic_title(s: Sections, top: Option[Int]) : [String] =
+  string.lines(report_output.markdown(asked("src", top), s))
+    |? (l => string.starts_with(l, "## Cyclomatic"))
+
+test "a section shows its first files and says how many there are" {
+  let s = sections([facts("a.rs", 1, ["x"], 1, 90.0), facts("b.rs", 2, ["y"], 1, 90.0)])
+  assert cyclomatic_title(s, Some(1)) == ["## Cyclomatic Complexity (top 1 of 2, by total desc)"]
+  assert cyclomatic_title(s, Some(2)) == ["## Cyclomatic Complexity (2, by total desc)"]
+  assert cyclomatic_title(s, None) == ["## Cyclomatic Complexity (2, by total desc)"]
+  assert (report_sections.listings(s, Some(1)) | (l => list.length(l.entries))) == [1, 1, 1, 1, 0]
+}
+
+test "a bar in a path is escaped in a table and not in JSON" {
+  let s = sections([facts("a|b.rs", 1, ["x"], 1, 90.0)])
+  assert list.contains(
+    string.lines(report_output.markdown(asked("src", Some(20)), s)),
+    "| a\\|b.rs | 90.0 | green |"
+  )
+  assert string.contains(report_output.to_json(asked("src", Some(20)), s), "\"path\": \"a|b.rs\"")
+}
+
+test "every file is km's largest count, whatever the path reads" {
+  let s = sections([])
+  let written = report_output.to_json(asked("\"top\": -1", None), s)
+  assert string.contains(written, "\n  \"top\": 18446744073709551615,\n")
+  assert string.contains(written, "\"path\": \"\\\"top\\\": -1\"")
+  assert string.contains(
+    report_output.markdown(asked("src", None), s),
+    "**Options:** top 18446744073709551615 files per section, tests excluded, min duplicate block 6 lines"
+  )
+}
+
+test "the JSON decodes, with its sections in km's order" {
+  let s = sections([facts("a.rs", 1, ["x"], 1, 90.0)])
+  let written = report_output.to_json(asked("src", Some(20)), s)
+  let at = (key: String) => string.index_of(written, "\n  \"#{key}\": ") ?? (-1)
+  let places = [
+    "path",
+    "top",
+    "include_tests",
+    "min_lines",
+    "loc",
+    "duplication",
+    "indent",
+    "halstead",
+    "cyclomatic",
+    "mi_visual_studio",
+    "mi_verifysoft"
+  ]
+    | at
+  assert places == list.sort_by(places, (a, b) => a - b)
+  assert not list.contains(places, -1)
+  assert json.json_decode(written) != None
+}

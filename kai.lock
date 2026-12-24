@@ -9,3 +9,15 @@ source = "github.com/kaikailang-org/ahu"
 ref = "v0.8.0"
 sha = "764a4f6b0c6fc399fc48856fb5489eee319a4a99"
 
+[[package]]
+name = "henua"
+source = "github.com/kaikailang-org/henua"
+ref = "v0.7.0"
+sha = "6433303558bfccb13720a3a5dafdeb1af6f176f3"
+
+[[package]]
+name = "kohau"
+source = "github.com/kaikailang-org/kohau"
+ref = "v0.6.0"
+sha = "9ced3b523df02edefd287c59072b9883ea9fb9d1"
+

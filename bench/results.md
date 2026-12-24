@@ -4,6 +4,21 @@ Measured with `bench/compare.sh`: median wall time of 10 runs after 2 warm-ups, 
 
 Machine: Apple M3 Max, 16 cores. km 0.49.0. km2 0.1.0, single-threaded. Inputs: `kimun/src` at `ebba255` (Rust, 416 files, 2.7 MB), the kaikai 0.196.3 stdlib (96 files), and kaikai 0.196.3 `stdlib`, `examples`, `tests` and `stage2` (6,255 files, 5,847 distinct, intentional syntax errors included).
 
+## `report`, one read and one parse per file for every section, on kaikai 0.210.1 (time in budget; out of budget on Elixir and Kaikai memory)
+
+`make bench` (median of 10 warm runs after 2 warm-ups, peak RSS of one run from `/usr/bin/time -l`), `report --include-ext rs`, `ex` or `kai` for both and `report` alone on django, one input after another on a machine under load (load average 16 when the last one ended). Machine: Apple M3 Max, 16 cores. km 0.54.0. Inputs, from the corpus: `rust-lang/cargo` at `9b87fe4` (`src`), `phoenixframework/phoenix` at `37d3421` (`lib`), `plausible/analytics` at `e83d0ba` (`lib`), `lnds/kaikai` at `055c7e96d` (`stdlib`), `django/django` at `29d2c0b` (`django`). `kimun/src`, the usual Rust input, was not at hand. Bold: over the 1.5× budget.
+
+| Input | km ms | km2 ms | time | km MB | km2 MB | RSS |
+|---|--:|--:|--:|--:|--:|--:|
+| cargo/src | 499 | 587 | 1.18× | 37.0 | 54.8 | 1.48× |
+| phoenix/lib | 97 | 131 | 1.36× | 15.8 | 26.3 | **1.66×** |
+| plausible/lib | 378 | 433 | 1.15× | 27.0 | 47.9 | **1.77×** |
+| kaikai stdlib | 91 | 129 | 1.42× | 16.0 | 24.5 | **1.53×** |
+| django | 978 | 599 | 0.61× | 60.1 | 75.9 | 1.26× |
+
+- **Memory** is that of `score`: two workers each holding a parse, and the code lines of the whole tree for the search of duplicates. The rows of the sections are kept without the functions of each file.
+- **django** is not a like-for-like time: km2 has no grammar for Python, so it counts lines, duplicates and indentation there, and km computes the other four sections too.
+
 ## `score` over tree-sitter, Rust, Elixir and Kaikai, on kaikai 0.210.0 (out of budget on small inputs and on Elixir memory)
 
 `bench/compare.sh` through `make bench` (median of 10 warm runs after 2 warm-ups, peak RSS of one run from `/usr/bin/time -l`), `score --include-ext rs`, `ex` or `kai` for both, load average 4 to 5. Machine: Apple M3 Max, 16 cores. km 0.54.0. Inputs: `lnds/kimun` at `f9db45b` (`src`, 265 files), `rust-lang/cargo` at `9b87fe4` (`src`, 253), `phoenixframework/phoenix` at `37d3421` (`lib`, 73), `plausible/analytics` at `e83d0ba` (`lib`, 536), the kaikai stdlib at `055c7e96d` (95). Bold: over the 1.5× budget.

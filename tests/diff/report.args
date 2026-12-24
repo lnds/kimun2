@@ -1,0 +1,56 @@
+report fixtures/report/same
+report --format json fixtures/report/same
+report --format short fixtures/report/same
+report --format terse fixtures/report/same
+report --include-tests fixtures/report/same
+report --include-tests --format json fixtures/report/same
+report --include-tests --format short fixtures/report/same
+report --top 2 fixtures/report/same
+report --top 2 --format json fixtures/report/same
+report --top 0 fixtures/report/same
+report --top 0 --format json fixtures/report/same
+report --top 5 fixtures/report/same
+report --full fixtures/report/same
+report --full --format json fixtures/report/same
+report --full --top 1 fixtures/report/same
+report --full --top 1 --format json fixtures/report/same
+report --min-lines 3 fixtures/report/same
+report --min-lines 3 --format json fixtures/report/same
+report --min-lines 20 --format short fixtures/report/same
+report --kind all fixtures/report/same
+report --kind docs --format json fixtures/report/same
+report --kind code,docs --format short fixtures/report/same
+report --include-ext rs fixtures/report/same
+report --include-ext ex --include-ext css --format json fixtures/report/same
+report --exclude-ext rs --format short fixtures/report/same
+report --exclude-dir copies --format json fixtures/report/same
+report -E *.kai --format short fixtures/report/same
+report --no-gitignore --format short fixtures/report/same
+report --submodules --format short fixtures/report/same
+report --list-excluded fixtures/report/same
+report fixtures/report/same/orders.rs
+report ./fixtures/report/same/orders.rs
+report --format json fixtures/report/same/orders.rs
+report fixtures/report/same/notes.rs
+report --format json fixtures/report/same/notes.rs
+report fixtures/report/same/README.md
+report fixtures/report/same/site.min.css
+report --format github fixtures/report/same
+report --format codeclimate fixtures/report/same
+report --format gitlab fixtures/report/same
+report --format github nonexistent
+report fixtures/empty
+report --format json fixtures/empty
+report --format short fixtures/empty
+report --format terse fixtures/empty
+report nonexistent
+report --format json nonexistent
+report --include-ext none
+report --full --include-tests --format json fixtures/score/same
+report --include-tests fixtures/mi/same
+report --include-tests --format json fixtures/miv/same
+report --include-tests --include-ext rs --format json fixtures/dups/same
+report --include-ext css --include-ext html fixtures/lang
+report --format short fixtures/lang
+report --format terse .
+report --format short fixtures/content

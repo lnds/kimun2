@@ -1,0 +1,61 @@
+# The `report` command: every metric of code over a tree, measured in one
+# pass and reported section by section as km does.
+
+import ahu.cli
+import km2.config.{Config}
+import km2.dups_cli
+import km2.history_report
+import km2.report_fold
+import km2.report_measure
+import km2.report_output
+import km2.report_output.{Asked}
+import km2.walk_cli
+import km2.walk_cli.{Common}
+
+fn asked(c: cli.Context, cfg: Config, w: Common) : Asked =
+  Asked {
+    path: w.root,
+    top: if cli.boolean(c, "full") {
+      None
+    } else {
+      Some(cli.integer(c, "top") ?? history_report.DEFAULT_TOP)
+    },
+    include_tests: not w.exclude_tests,
+    min_lines: dups_cli.min_lines(c, cfg)
+  }
+
+fn run_report(
+  c: cli.Context
+) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn =
+  walk_cli.walking(c, (cfg, w) => {
+    let a = asked(c, cfg, w)
+    let s = report_fold.sections(report_measure.events(w, cfg.separate), a.min_lines)
+    match w.format {
+      "json" -> Ok(Stdout.print(report_output.to_json(a, s)))
+      "short" -> Ok(Stdout.print(report_output.short(s)))
+      "terse" -> Ok(Stdout.print(report_output.terse(s)))
+      "table" -> Ok(Stdout.print(report_output.markdown(a, s)))
+      _ -> Err(history_report.CI_FORMAT_ONLY)
+    }
+  })
+
+#[doc("The `report` command, with `km report`'s arguments and options.")]
+pub fn command() : cli.Command[File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn] =
+  cli.command(
+    "report",
+    "Generate a comprehensive report combining all code metrics",
+    run_report
+  )
+    |> walk_cli.with_common
+    |> cli.with_option(
+      cli.integer_option_with_default(
+        "top",
+        "Show only the top N files per section (default: 20)",
+        history_report.DEFAULT_TOP
+      )
+        |> cli.value_name("TOP")
+    )
+    |> dups_cli.with_min_lines
+    |> cli.with_option(
+      cli.boolean_option("full", "Show all files instead of truncating to top N")
+    )

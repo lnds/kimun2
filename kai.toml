@@ -4,6 +4,7 @@ entry = "src/main.kai"
 
 [dependencies]
 ahu = { source = "github.com/kaikailang-org/ahu", ref = "v0.8.0" }
+henua = { source = "github.com/kaikailang-org/henua", ref = "v0.7.0" }
 
 [native]
 sources = [

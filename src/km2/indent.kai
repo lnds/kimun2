@@ -141,7 +141,8 @@ fn complexity_of(stddev: Real, n: Int) : Complexity =
     IndentVeryHigh
   }
 
-fn label(c: Complexity) : String = match c {
+#[doc("A level as tables name it, `-` for an ungraded file.")]
+pub fn label(c: Complexity) : String = match c {
   IndentLow -> "Low"
   IndentModerate -> "Moderate"
   IndentHigh -> "High"
@@ -223,12 +224,16 @@ fn masked_from(kinds: [LineKind], blocks: [(Int, Int)], i: Int, acc: [LineKind])
       }
   }
 
-fn masked(kinds: [LineKind], blocks: [(Int, Int)]) : [LineKind] =
+#[doc("The kinds of a source's lines with those in `blocks`, its test blocks, read as blank.")]
+pub fn masked(kinds: [LineKind], blocks: [(Int, Int)]) : [LineKind] =
   if blocks == [] { kinds } else { masked_from(kinds, blocks, 0, []) }
+
+#[doc("A source's lines, without its byte order mark.")]
+pub fn lines_of(src: String) : [String] = string.lines(string.drop_prefix(src, "\u{FEFF}") ?? src)
 
 #[doc("A source's lines and their kinds as km's analyses read them: without the inline Rust test blocks when tests are left out.")]
 pub fn classified(spec: Spec, src: String, exclude_tests: Bool) : ([String], [LineKind]) {
-  let text_lines = string.lines(string.drop_prefix(src, "\u{FEFF}") ?? src)
+  let text_lines = lines_of(src)
   let kinds = lines.kinds_of_lines(spec, text_lines)
   if exclude_tests and spec.name == "Rust" {
     (text_lines, masked(kinds, rust_tests.test_blocks(src)))

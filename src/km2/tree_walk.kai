@@ -22,9 +22,14 @@ fn grammar_for(language: String, wanted: [String]) : Option[String] =
     None -> None
   }
 
+# Which files a command measures: those of a language with a grammar, or
+# all of them.
+type Reach = ReachParsed | ReachEvery
+
 fn measure[r](
   s: Source,
   wanted: [String],
+  reach: Reach,
   text: (String) -> Option[String] / File + Stderr,
   f: (Parsed) -> [r] / Trees
 ) : [r] / File + Stderr + Trees =
@@ -32,12 +37,15 @@ fn measure[r](
     None -> []
     Some(src) -> {
       let spec = languages.refine(s.path, s.spec, src)
-      match grammar_for(spec.name, wanted) {
-        None -> []
-        Some(g) -> f(Parsed { source: s, spec: spec, grammar: g, src: src })
+      match (grammar_for(spec.name, wanted), reach) {
+        (None, ReachParsed) -> []
+        (g, _) -> f(Parsed { source: s, spec: spec, grammar: g ?? NO_GRAMMAR, src: src })
       }
     }
   }
+
+#[doc("The grammar of a file of a language without one, for which `Trees` captures nothing.")]
+pub const NO_GRAMMAR : String = ""
 
 # The grammars the files need: compiling a query costs as much as parsing
 # a large file, so it is done once per run.
@@ -52,11 +60,12 @@ fn grammars(part: [Source], wanted: [String]) : [String] =
 fn measured_part[r](
   qs: syntax.Queries,
   wanted: [String],
+  reach: Reach,
   part: [Source],
   text: (String) -> Option[String] / File + Stderr,
   f: (Parsed) -> [r] / Trees
 ) : [r] / File + Stderr + Ffi =
-  syntax.answering(qs, () => (part || (s => measure(s, wanted, text, f))))
+  syntax.answering(qs, () => (part || (s => measure(s, wanted, reach, text, f))))
 
 # Fibers that parse at once, sharing the queries compiled for the run.
 const PARTS : Int = 2
@@ -88,6 +97,22 @@ pub fn measured_texts[r](
   files: [Source],
   text: (String) -> Option[String] / File + Stderr,
   f: (Parsed) -> [r] / Trees
+) : [r] / File + Stderr + Ffi + Spawn = in_parts(wanted, ReachParsed, files, text, f)
+
+#[doc("What `f` measures in every file, binary and generated ones left out: one of a language some query in `wanted` is not written for comes with `NO_GRAMMAR` and is not parsed. The results come back in the order of the files.")]
+pub fn measured_all[r](
+  wanted: [String],
+  files: [Source],
+  f: (Parsed) -> [r] / Trees
+) : [r] / File + Stderr + Ffi + Spawn =
+  in_parts(wanted, ReachEvery, files, generated.code_text, f)
+
+fn in_parts[r](
+  wanted: [String],
+  reach: Reach,
+  files: [Source],
+  text: (String) -> Option[String] / File + Stderr,
+  f: (Parsed) -> [r] / Trees
 ) : [r] / File + Stderr + Ffi + Spawn {
   let size = (list.length(files) + PARTS - 1) / PARTS
   let pairs = grammars(files, wanted) || (g => (wanted | (q => (g, q))))
@@ -95,7 +120,7 @@ pub fn measured_texts[r](
     pairs,
     qs => nursery { n ->
       let fibers = parts(files, if size > 0 { size } else { 1 }, [])
-        | (p => n.spawn(() => measured_part(qs, wanted, p, text, f)))
+        | (p => n.spawn(() => measured_part(qs, wanted, reach, p, text, f)))
       fibers || (fb => n.await(fb))
     }
   )
