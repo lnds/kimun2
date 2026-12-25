@@ -2,6 +2,7 @@ import collections.map
 import km2.age
 import km2.age.{Thresholds, AgeActive, AgeStale, AgeFrozen}
 import km2.authors
+import km2.blame
 import km2.churn
 import km2.churn.{ChurnLow, ChurnMedium, ChurnHigh}
 import km2.generated
@@ -62,6 +63,11 @@ test "columns are padded by characters, not bytes" {
   assert history_report.left("longer", 3) == "longer"
 }
 
+test "names are padded by the terminal columns they take" {
+  assert history_report.left_display("año", 5) == "año  "
+  assert history_report.left_display("山田", 5) == "山田 "
+}
+
 test "paths sort component by component" {
   let split = (p: String) => string.split(p, "/")
   assert history_report.by_components(split("src/html/base.css"), split("src/html.rs")) < 0
@@ -72,7 +78,7 @@ fn hunk(author: String, email: String, time: Int, lines: Int) : Hunk =
   Hunk { author: author, email: email, time: time, committed: time, start_line: 1, lines: lines }
 
 test "a file's authors: most lines, then the newest, joined by email without case" {
-  let blames = authors.per_author([
+  let blames = blame.per_author([
     hunk("Ana", "ana@x.org", 10, 3),
     hunk("Bo", "bo@x.org", 20, 3),
     hunk("Ana B.", "ANA@x.org", 5, 1)
@@ -82,8 +88,8 @@ test "a file's authors: most lines, then the newest, joined by email without cas
 }
 
 test "the first author of a file owns it; the log's newest commit sets the last activity" {
-  let one = authors.per_author([hunk("Ana", "ana@x.org", 10, 3), hunk("Bo", "bo@x.org", 20, 1)])
-  let two = authors.per_author([hunk("Bo", "bo@x.org", 30, 5)])
+  let one = blame.per_author([hunk("Ana", "ana@x.org", 10, 3), hunk("Bo", "bo@x.org", 20, 1)])
+  let two = blame.per_author([hunk("Bo", "bo@x.org", 30, 5)])
   let summary = authors.summaries([("Rust", one), ("C", two)], map.put(%{}, "bo@x.org", 99))
   assert (summary | .name) == ["Bo", "Ana"]
   assert (summary | .owned) == [1, 1]

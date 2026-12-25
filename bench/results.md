@@ -4,6 +4,29 @@ Measured with `bench/compare.sh`: median wall time of 10 runs after 2 warm-ups, 
 
 Machine: Apple M3 Max, 16 cores. km 0.49.0. km2 0.1.0, single-threaded. Inputs: `kimun/src` at `ebba255` (Rust, 416 files, 2.7 MB), the kaikai 0.196.3 stdlib (96 files), and kaikai 0.196.3 `stdlib`, `examples`, `tests` and `stage2` (6,255 files, 5,847 distinct, intentional syntax errors included).
 
+## `knowledge`, and `authors` with it: several files blamed at once, on kaikai 0.210.2 (in budget)
+
+`make bench` (median of 10 warm runs after 2 warm-ups, peak RSS of one run from `/usr/bin/time -l`), one input after another. Machine: Apple M3 Max, 16 cores. km 0.54.0. Inputs, with their history: `lnds/kimun` at `f9db45b` (274 files), `lnds/tree-sitter` at `8c9cb10` (237 files, 216 contributors), `lnds/minerva` at `e71a58c` (120 files).
+
+| Command | Input | km ms | km2 ms | time | km MB | km2 MB | RSS |
+|---|---|--:|--:|--:|--:|--:|--:|
+| `knowledge` | kimun | 1,351 | 1,733 | 1.28× | 37.7 | 37.4 | 0.99× |
+| `knowledge` | minerva | 479 | 491 | 1.03× | 14.8 | 14.7 | 0.99× |
+| `knowledge --no-copies` | tree-sitter | 1,592 | 1,881 | 1.18× | 39.4 | 39.4 | 1.00× |
+| `authors --include-ext rs` | kimun | 1,158 | 1,308 | 1.13× | 37.5 | 37.7 | 1.01× |
+
+Nearly all of the time is `git blame`'s, one process per file. `authors` and `loc --by-author` ran them one after another; the three commands now share `src/km2/blame.kai`. `authors --format short` on kimun, before and after:
+
+| | km ms | km2 ms | time |
+|---|--:|--:|--:|
+| one file at a time, `--line-porcelain` | 1,512 | 13,821 | 9.14× |
+| 12 files at once, `--incremental` | 2,035 | 2,485 | 1.22× |
+
+- **Files at once.** Twelve workers, each taking the next file when it is done with one, so that a slow file holds back no other. km runs one per core, 16 here.
+- **`--incremental`** gives an entry per run of lines and describes a commit once, where `--line-porcelain` repeats the commit and the text for every line.
+- **Memory.** Keeping the runs of every file until the end took 77.5 MB on tree-sitter; adding them up by author in the worker, 67.0 MB; reading git's output as it arrives instead of whole, 39.4 MB.
+- **A large file** still costs what git takes to blame it, and no file is split: the vendored `parser.c` of this repository sets the time of `authors .` in km and km2 alike. `knowledge --no-copies`, or `[blame] copies = false`, leaves out the search for copied lines.
+
 ## `hotspots`, the history and one complexity per file, on kaikai 0.210.2 (out of budget on small inputs, on `cogcom` and on a vendored parser)
 
 `make bench` (median of 10 warm runs after 2 warm-ups, peak RSS of one run from `/usr/bin/time -l`), one input after another on a machine under heavy load (load average 70 to 120), so a time is good to some 20% and a ratio near the budget says little. Machine: Apple M3 Max, 16 cores. km 0.54.0. Inputs: this repository at `c52eebc` (61 commits that touch `src`), and from the corpus, whose clones hold one commit, `rust-lang/cargo` at `9b87fe4` (`src`), `plausible/analytics` at `e83d0ba` (`lib`, `--include-ext ex`), `lnds/kaikai` at `055c7e96d` (`stdlib`, `--include-ext kai`). Bold: over the 1.5× budget. RSS leaves out the `git` program km2 runs, whose memory is its own.

@@ -4,13 +4,13 @@ Code metrics over syntax trees: the successor of [km (Kimün)](https://github.co
 
 km2 aims to be a drop-in replacement for `km`: the same commands, flags, output formats, JSON schema and `.kimun.toml`, with better measurements wherever a syntax tree sees what a lexical reader cannot. Until it reaches parity, `km` remains the tool to use.
 
-Status: `loc`, `indent`, `dups`, `churn`, `age`, `authors` and `tc` are ported, with every flag and format of their `km` counterparts. `cycom`, `cogcom`, `hal`, `mi`, `miv`, `smells` and `score` are ported for Rust, Elixir and Kaikai, which km2 parses; `km cycom`, `km cogcom`, `km hal`, `km mi`, `km miv`, `km smells` and `km score` also measure some thirty other languages, which km2 leaves out until it vendors their grammars. `report` is ported too: its lines, duplication and indentation cover every language, and its Halstead, cyclomatic and Maintainability Index sections those three. So is `hotspots`: every language by indentation, its default, and those three with `--complexity cycom` or `cogcom`. The other commands are not implemented yet.
+Status: `loc`, `indent`, `dups`, `churn`, `age`, `authors`, `knowledge` and `tc` are ported, with every flag and format of their `km` counterparts. `cycom`, `cogcom`, `hal`, `mi`, `miv`, `smells` and `score` are ported for Rust, Elixir and Kaikai, which km2 parses; `km cycom`, `km cogcom`, `km hal`, `km mi`, `km miv`, `km smells` and `km score` also measure some thirty other languages, which km2 leaves out until it vendors their grammars. `report` is ported too: its lines, duplication and indentation cover every language, and its Halstead, cyclomatic and Maintainability Index sections those three. So is `hotspots`: every language by indentation, its default, and those three with `--complexity cycom` or `cogcom`. The other commands are not implemented yet.
 
 `score` grades a project on the files it parses alone: in a repository that mixes languages the grade is that of its Rust, Elixir and Kaikai code, and in one with none of them there is nothing to grade, so `--fail-below` and `--fail-if-worse` pass with a note. Keep those gates on `km` for the other languages.
 
 ## Building
 
-Requires the latest release of kaikai and of `km` (`make toolchain` prints the versions it finds), `jq` for the quality gate, and `git` for `loc --by-author`, `dups --fail-on-increase`, `churn`, `age`, `authors`, `tc`, `hotspots`, `smells --since-ref`, `score --trend` and `score diff`.
+Requires the latest release of kaikai and of `km` (`make toolchain` prints the versions it finds), `jq` for the quality gate, and `git` for `loc --by-author`, `dups --fail-on-increase`, `churn`, `age`, `authors`, `knowledge`, `tc`, `hotspots`, `smells --since-ref`, `score --trend` and `score diff`.
 
 ```sh
 make build   # ./km2
@@ -22,6 +22,7 @@ make diff-matrix CASES=score  # the differential cases of one command
 make score-files DIR=src FILTERS="--include-ext kai"  # `score` file by file against km, each difference traced to its metric
 make report-files DIR=src FILTERS="--include-ext kai"  # `report` file by file against km, each difference traced to its command
 make hotspots-files DIR=.  # `hotspots` file by file against km, each difference traced to its command
+make knowledge-files DIR=../kimun  # `knowledge` file by file and author by author against km, on a repository with its history
 make bench DIR=src ARGS="score --include-ext kai"  # time and memory of a command against km
 ```
 
@@ -97,6 +98,7 @@ Every value km2 reports differently from `km` because it measures better, and wh
 | `report` | `mi_score`, `level` of a Rust file with inline tests | the index over all the code and comment lines of the file, its tests included, though the volume and the complexity leave them out (64.6 where `km mi` says 78.5) | the index of `mi` and `miv`, without the tests; with `--include-tests` both agree | The index reads the same code for its three inputs. km's `report` disagrees with its own `mi` and `miv`; km2's does not. |
 | `report` | `total_count`, `entries` of `halstead`, `cyclomatic`, `mi_visual_studio`, `mi_verifysoft` | the files of some thirty more languages | the Rust, Elixir and Kaikai files alone | km2 lists what it parses. The lines, the duplication and the indentation cover every language, as in km. |
 | `report` | `path` of a file analyzed on its own outside a git repository | empty | the file's name | A row names its file. |
+| `knowledge` | every field, when the path analyzed is a file | no files, after a warning that `file.rs/` is not a tree | the ownership of the file | km asks git for the file as if it were a directory. Pinned in `tools/diff-knowledge.sh`. |
 | `hotspots` | `complexity`, `score` with `--complexity cycom` | the total of `km cycom` | that of km2's `cycom` | `hotspots` has no scale of its own: the `cycom` rows above apply alike, and the order of the files follows. |
 | `hotspots` | `complexity`, `score` with `--complexity cogcom` | the total of `km cogcom` | that of km2's `cogcom` | The same, for the `cogcom` rows above. |
 | `hotspots` | the files listed with `--complexity cycom` or `cogcom` | those of some thirty more languages too | the Rust, Elixir and Kaikai files alone | km2 lists what it parses. By indentation, the default, it covers every language, as km does. |

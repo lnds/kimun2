@@ -9,6 +9,7 @@ import km2.dups_cli
 import km2.hal_cli
 import km2.hotspots_cli
 import km2.indent
+import km2.knowledge_cli
 import km2.loc_cli
 import km2.mi_cli
 import km2.miv_cli
@@ -43,6 +44,7 @@ pub fn application() : cli.App[File + Env + Process + Stdout + Stderr + Clock + 
     |> cli.add_command(churn.command())
     |> cli.add_command(age.command())
     |> cli.add_command(authors.command())
+    |> cli.add_command(knowledge_cli.command())
     |> cli.add_command(tc.command())
     |> cli.add_command(hotspots_cli.command())
 
@@ -77,7 +79,9 @@ fn unusable(argv: [String]) : Option[String] = match cli.resolve(application(), 
 
 # The usage errors that ahu.cli does not see.
 fn usage_error(c: cli.Context) : Option[String] =
-  negative_count(c) |> option.or_else(() => score_args.usage_error(c))
+  negative_count(c)
+    |> option.or_else(() => score_args.usage_error(c))
+    |> option.or_else(() => knowledge_cli.usage_error(c))
 
 fn resolved(argv: [String]) : Int / Stdout + Stderr + File + Env + Process + Clock + Ffi + Spawn =
   match cli.resolve(

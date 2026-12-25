@@ -1,0 +1,166 @@
+# The bus factor: how many people have to leave before most of the code is
+# in files whose authors have all left. People leave one at a time, the
+# author of the most lines first, and files weigh by their lines.
+
+import collections.map
+import collections.set
+import km2.blame.{Blamed}
+import km2.git
+
+#[doc("How many lines, against those of a file's main author, make someone an author of the file too.")]
+pub const AUTHOR_SHARE : Real = 0.75
+
+#[doc("One person: their lines and share of the code, the files they are an author of, the share of the code left without authors once they and those before them leave when they count in the factor, and whether they are active when a window was given.")]
+pub type Contributor = {
+  author: String,
+  files: Int,
+  lines: Int,
+  pct: Real,
+  orphaned: Option[Real],
+  active: Option[Bool]
+}
+
+#[doc("The bus factor of a project, and its contributors: those counted in it in the order they leave, then the rest. `orphaned_by_inactivity` is the share of the code whose authors are all inactive already, when a window was given.")]
+pub type BusFactor = {
+  factor: Int,
+  threshold: Real,
+  files: Int,
+  lines: Int,
+  orphaned_by_inactivity: Option[Real],
+  contributors: [Contributor]
+}
+
+type Person = { names: Map[String, Int], lines: Int, files: Int, authored: Int }
+
+type FileAuthors = { lines: Int, authors: [String] }
+
+type Authorship = { people: Map[String, Person], files: [FileAuthors], lines: Int }
+
+const NOBODY : Person = Person { names: %{}, lines: 0, files: 0, authored: 0 }
+
+fn who(b: Blamed) : String = git.identity(b.name, b.email)
+
+fn lines_of(blames: [Blamed]) : Int = list.map_sum(blames, b => b.lines)
+
+#[doc("The identities of the authors of a file: those with at least `AUTHOR_SHARE` of the lines of its main author.")]
+pub fn authors_of(blames: [Blamed]) : [String] {
+  let top = blames |> list.foldl(0, (n, b) => if b.lines > n { b.lines } else { n })
+  blames
+    |? (b => top > 0 and int_to_real(b.lines) >= int_to_real(top) * AUTHOR_SHARE)
+    | who
+    |> list.uniq
+}
+
+fn change(people: Map[String, Person], key: String, f: (Person) -> Person) : Map[String, Person] =
+  map.put(people, key, f(map.get(people, key) ?? NOBODY))
+
+fn add_lines(p: Person, b: Blamed) : Person =
+  Person {
+    ...p,
+    names: map.put(p.names, b.name, (map.get(p.names, b.name) ?? 0) + b.lines),
+    lines: p.lines + b.lines
+  }
+
+fn add_authored(p: Person, lines: Int) : Person =
+  Person { ...p, files: p.files + 1, authored: p.authored + lines }
+
+fn add_file(a: Authorship, blames: [Blamed]) : Authorship {
+  let lines = lines_of(blames)
+  let authors = authors_of(blames)
+  let written = blames |> list.foldl(a.people, (m, b) => change(m, who(b), p => add_lines(p, b)))
+  Authorship {
+    people: authors |> list.foldl(written, (m, k) => change(m, k, p => add_authored(p, lines))),
+    files: [FileAuthors { lines: lines, authors: authors }, ...a.files],
+    lines: a.lines + lines
+  }
+}
+
+fn share(lines: Int, total: Int) : Real = int_to_real(lines) / int_to_real(total) * 100.0
+
+fn is_orphan(f: FileAuthors, gone: Set[String]) : Bool =
+  list.all(f.authors, k => set.contains(gone, k))
+
+# The share of the code in files whose authors have all left.
+fn orphaned(a: Authorship, gone: Set[String]) : Real =
+  share(list.map_sum(a.files |? (f => is_orphan(f, gone)), f => f.lines), a.lines)
+
+fn compare_people(a: Person, b: Person) : Int =
+  if a.authored != b.authored { b.authored - a.authored } else { b.lines - a.lines }
+
+# Everyone, the author of the most lines first, ties by identity.
+fn ranked(a: Authorship) : [String] =
+  map.to_pairs(a.people) |> list.sort_by((x, y) => compare_people(x.snd, y.snd)) | .fst
+
+# The name a person signed most lines with, the first in order on a tie.
+fn name_of(p: Person) : String =
+  (map.to_pairs(p.names) |> list.sort_by((a, b) => b.snd - a.snd) |> list.head |> option.map(.fst)) ?? ""
+
+# Who leaves, last first, each with the share of the code orphaned by then.
+fn leaving(
+  a: Authorship,
+  staying: [String],
+  gone: Set[String],
+  threshold: Real,
+  left: [(String, Real)]
+) : [(String, Real)] = match staying {
+  [key, ...rest] if orphaned(a, gone) <= threshold -> {
+    let without = set.insert(gone, key)
+    leaving(a, rest, without, threshold, [(key, orphaned(a, without)), ...left])
+  }
+  _ -> left
+}
+
+fn is_active(active: Option[Set[String]], key: String) : Bool =
+  (active |> option.map(keys => set.contains(keys, key))) ?? true
+
+fn contributor(
+  a: Authorship,
+  key: String,
+  lost: Option[Real],
+  active: Option[Set[String]]
+) : Contributor {
+  let p = map.get(a.people, key) ?? NOBODY
+  Contributor {
+    author: name_of(p),
+    files: p.files,
+    lines: p.lines,
+    pct: share(p.lines, a.lines),
+    orphaned: lost,
+    active: active |> option.map(keys => set.contains(keys, key))
+  }
+}
+
+fn factor_of(a: Authorship, active: Option[Set[String]], threshold: Real) : BusFactor {
+  let everyone = ranked(a)
+  let inactive = set.from(everyone |? (k => not is_active(active, k)))
+  let staying = everyone |? (k => is_active(active, k))
+  let left = list.reverse(leaving(a, staying, inactive, threshold, []))
+  let counted = set.from(left | .fst)
+  let rest = everyone |? (k => not set.contains(counted, k))
+  BusFactor {
+    factor: list.length(left),
+    threshold: threshold,
+    files: list.length(a.files),
+    lines: a.lines,
+    orphaned_by_inactivity: active |> option.map(_keys => orphaned(a, inactive)),
+    contributors: (left | (l => contributor(a, l.fst, Some(l.snd), active)))
+      ++ (rest | (k => contributor(a, k, None, active)))
+  }
+}
+
+#[doc("The bus factor of the files, each given by its lines by author: how many leave before more than `threshold` percent of the lines are in files without authors. With `active`, those outside it have already left.")]
+pub fn compute(files: [[Blamed]], active: Option[Set[String]], threshold: Real) : BusFactor {
+  let a = files |> list.foldl(Authorship { people: %{}, files: [], lines: 0 }, add_file)
+  if a.lines == 0 {
+    BusFactor {
+      factor: 0,
+      threshold: threshold,
+      files: list.length(files),
+      lines: 0,
+      orphaned_by_inactivity: None,
+      contributors: []
+    }
+  } else {
+    factor_of(a, active, threshold)
+  }
+}

@@ -4,8 +4,8 @@
 # commits of a file before a move count for it under its name at HEAD.
 
 import collections.map
+import collections.set
 import os.process
-import effects.os.{Child}
 import km2.git
 import km2.git.{Repo}
 
@@ -62,27 +62,6 @@ pub fn parse_log(text: String) : [Commit] =
       Commit { time: string.to_int(header) ?? 0, changes: changes }
     })
 
-# Reading the log as it arrives: the text after the last separator may be
-# a commit cut in two, kept until the next chunk or the end.
-
-fn feed(c: Child, held: [String], state: s, step: (s, String) -> s) : s / Process =
-  match process.read_stdout(c) {
-    Ok(chunk) if chunk != "" -> match string.split(chunk, START) {
-      [first] -> feed(c, [first, ...held], state, step)
-      [first, ...rest] -> {
-        let whole = string.join(list.reverse([first, ...held]), "")
-        let complete = list.take(rest, list.length(rest) - 1)
-        let next = [whole, ...complete] |? (t => t != "") |> list.foldl(state, step)
-        feed(c, [list.last(rest) ?? ""], next, step)
-      }
-      [] -> feed(c, held, state, step)
-    }
-    _ -> {
-      let last = string.join(list.reverse(held), "")
-      if last == "" { state } else { step(state, last) }
-    }
-  }
-
 #[doc("Folds `step` over the commits of `git log` with `args`, newest first, each as `--format=%x01<fields>` writes it without its separator, as the log arrives.")]
 pub fn fold_log(repo: Repo, args: [String], state: s, step: (s, String) -> s) : s / Process =
   match process.pipe_from(
@@ -91,7 +70,7 @@ pub fn fold_log(repo: Repo, args: [String], state: s, step: (s, String) -> s) : 
   ) {
     Err(_) -> state
     Ok(c) -> {
-      let result = feed(c, [], state, step)
+      let result = git.fold_stdout(c, START, state, step)
       let _ = process.wait(c)
       result
     }
@@ -161,14 +140,34 @@ pub fn frequencies(repo: Repo, since: Option[Int]) : Map[String, Frequency] / Pr
 
 # The last commit of each author, through `.mailmap`, by km's identity.
 
-fn last_of(times: Map[String, Int], text: String) : Map[String, Int] =
+# The author of a commit by identity and the time its header holds.
+fn signed_at(text: String) : [(String, Int)] =
   match string.split(string.trim_right(text), FIELD) {
-    [name, email, time] -> {
-      let who = git.identity(name, email)
-      if map.contains(times, who) { times } else { map.put(times, who, string.to_int(time) ?? 0) }
-    }
-    _ -> times
+    [name, email, time] -> [(git.identity(name, email), string.to_int(time) ?? 0)]
+    _ -> []
   }
+
+fn last_of(times: Map[String, Int], text: String) : Map[String, Int] =
+  signed_at(text)
+    |> list.foldl(
+      times,
+      (m, c) => if map.contains(m, c.fst) { m } else { map.put(m, c.fst, c.snd) }
+    )
+
+#[doc("The authors of commits newest first, each with its time, up to the first commit older than `since`.")]
+pub fn authors_since(commits: [(String, Int)], since: Int) : Set[String] =
+  set.from(list.take_while(commits, c => c.snd >= since) | .fst)
+
+#[doc("The identities of the authors of the commits since a time, read through `.mailmap`; the walk stops at the first commit older than it.")]
+pub fn recent_authors(repo: Repo, since: Int) : Set[String] / Process =
+  fold_log(
+    repo,
+    ["--no-show-signature", "--format=#{START}%aN#{FIELD}%aE#{FIELD}%ct"],
+    [],
+    (commits, text) => signed_at(text) ++ commits
+  )
+    |> list.reverse
+    |> authors_since(since)
 
 #[doc("The author time of the newest commit of each author, by identity, read through `.mailmap`.")]
 pub fn last_commit_times(repo: Repo) : Map[String, Int] / Process =

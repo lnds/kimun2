@@ -1,6 +1,7 @@
-# What `loc --by-author` asks git: where the repository is, and who wrote
-# each line of a file, through the `git` program.
+# What km2 asks the `git` program: where the repository is, and who wrote
+# each line of a file.
 
+import collections.map
 import fs.file
 import os.process
 import path
@@ -34,6 +35,45 @@ pub fn run_program(program: String, args: [String]) : Option[String] / Process =
       drain_err(c)
       match (process.wait(c), out) {
         (Ok(Exited(0)), Ok(text)) -> Some(text)
+        _ -> None
+      }
+    }
+  }
+
+# The text after the last separator may be a piece cut in two, held until
+# the next chunk or the end.
+fn feed(c: Child, sep: String, held: [String], state: s, step: (s, String) -> s) : s / Process =
+  match process.read_stdout(c) {
+    Ok(chunk) if chunk != "" -> match string.split(chunk, sep) {
+      [first] -> feed(c, sep, [first, ...held], state, step)
+      [first, ...rest] -> {
+        let whole = string.join(list.reverse([first, ...held]), "")
+        let complete = list.take(rest, list.length(rest) - 1)
+        let next = [whole, ...complete] |? (t => t != "") |> list.foldl(state, step)
+        feed(c, sep, [list.last(rest) ?? ""], next, step)
+      }
+      [] -> feed(c, sep, held, state, step)
+    }
+    _ -> {
+      let last = string.join(list.reverse(held), "")
+      if last == "" { state } else { step(state, last) }
+    }
+  }
+
+#[doc("Folds `step` over the pieces of a program's output between separators, empty ones left out, as the output arrives.")]
+pub fn fold_stdout(c: Child, sep: String, state: s, step: (s, String) -> s) : s / Process =
+  feed(c, sep, [], state, step)
+
+# Folds `step` over the lines git writes, when it exits with 0; its
+# diagnostics are read and dropped.
+fn fold_lines(args: [String], state: s, step: (s, String) -> s) : Option[s] / Process =
+  match process.pipe_errs("git", args) {
+    Err(_) -> None
+    Ok(c) -> {
+      let result = fold_stdout(c, "\n", state, step)
+      drain_err(c)
+      match process.wait(c) {
+        Ok(Exited(0)) -> Some(result)
         _ -> None
       }
     }
@@ -113,7 +153,54 @@ fn strip_angles(v: String) : String {
   string.from_chars(list.reverse(list.drop_while(list.reverse(left), c => c == '>')))
 }
 
-type Porcelain = { current: Hunk, runs: [Hunk] }
+# `git blame --incremental` writes an entry per run of lines, in the order
+# it finds them, and what it says of a commit only in the first entry of it.
+type Entries = { commits: Map[String, Hunk], commit: String, current: Hunk, runs: [Hunk] }
+
+const NO_HUNK : Hunk =
+  Hunk { author: "", email: "", time: 0, committed: 0, start_line: 0, lines: 0 }
+
+fn entry_header(e: Entries, words: [String]) : Entries = match words {
+  [commit, _, final, count] -> Entries {
+    ...e,
+    commit: commit,
+    current: Hunk {
+      ...map.get(e.commits, commit) ?? NO_HUNK,
+      start_line: string.to_int(final) ?? 0,
+      lines: string.to_int(count) ?? 0
+    }
+  }
+  _ -> e
+}
+
+fn entry_end(e: Entries) : Entries =
+  Entries {
+    ...e,
+    commits: if map.contains(e.commits, e.commit) {
+      e.commits
+    } else {
+      map.put(e.commits, e.commit, e.current)
+    },
+    runs: [e.current, ...e.runs]
+  }
+
+fn seconds(value: String) : Int = string.to_int(string.trim(value)) ?? 0
+
+fn entry_row(e: Entries, row: String) : Entries {
+  let (key, value) = match string.split_once(row, " ") {
+    Some(kv) -> (kv.fst, kv.snd)
+    None -> (row, "")
+  }
+  let h = e.current
+  match key {
+    "author" -> Entries { ...e, current: Hunk { ...h, author: value } }
+    "author-mail" -> Entries { ...e, current: Hunk { ...h, email: strip_angles(value) } }
+    "author-time" -> Entries { ...e, current: Hunk { ...h, time: seconds(value) } }
+    "committer-time" -> Entries { ...e, current: Hunk { ...h, committed: seconds(value) } }
+    "filename" -> entry_end(e)
+    _ -> if is_header(key) { entry_header(e, string.split(row, " ")) } else { e }
+  }
+}
 
 fn joined(runs: [Hunk], h: Hunk) : [Hunk] = match runs {
   [last, ...rest] if last.author == h.author
@@ -121,61 +208,40 @@ fn joined(runs: [Hunk], h: Hunk) : [Hunk] = match runs {
     and last.time == h.time
     and last.committed == h.committed
     and last.start_line + last.lines == h.start_line ->
-    [Hunk { ...last, lines: last.lines + 1 }, ...rest]
-  _ -> [Hunk { ...h, lines: 1 }, ...runs]
+    [Hunk { ...last, lines: last.lines + h.lines }, ...rest]
+  _ -> [h, ...runs]
 }
 
-fn header_line(h: Hunk, words: [String]) : Hunk = match words {
-  [_, _, final, ..._] -> Hunk { ...h, start_line: string.to_int(final) ?? h.start_line }
-  _ -> h
-}
+const NO_ENTRIES : Entries = Entries { commits: %{}, commit: "", current: NO_HUNK, runs: [] }
 
-fn porcelain_row(p: Porcelain, row: String) : Porcelain =
-  if string.starts_with(row, "\t") {
-    Porcelain { ...p, runs: joined(p.runs, p.current) }
-  } else {
-    let (key, value) = match string.split_once(row, " ") {
-      Some(kv) -> (kv.fst, kv.snd)
-      None -> (row, "")
-    }
-    let h = p.current
-    let next = match key {
-      "author" -> Hunk { ...h, author: value }
-      "author-mail" -> Hunk { ...h, email: strip_angles(value) }
-      "author-time" -> Hunk { ...h, time: string.to_int(string.trim(value)) ?? 0 }
-      "committer-time" -> Hunk { ...h, committed: string.to_int(string.trim(value)) ?? 0 }
-      _ -> if is_header(key) { header_line(h, string.split(row, " ")) } else { h }
-    }
-    Porcelain { ...p, current: next }
-  }
+fn in_file_order(e: Entries) : [Hunk] =
+  e.runs
+    |> list.sort_by((a, b) => a.start_line - b.start_line)
+    |> list.foldl([], joined)
+    |> list.reverse
 
-#[doc("The runs of lines `git blame --line-porcelain` gives, joined as km joins them.")]
-pub fn parse_porcelain(text: String) : [Hunk] {
-  let start = Porcelain {
-    current: Hunk { author: "", email: "", time: 0, committed: 0, start_line: 0, lines: 1 },
-    runs: []
-  }
-  list.reverse((string.lines(text) |> list.foldl(start, porcelain_row)).runs)
-}
+#[doc("The runs of lines `git blame --incremental` gives, in the order of the file, consecutive ones of one author and time joined as km joins them.")]
+pub fn parse_incremental(text: String) : [Hunk] =
+  in_file_order(string.lines(text) |> list.foldl(NO_ENTRIES, entry_row))
 
-#[doc("Who wrote each line of a file at HEAD, with `.git-blame-ignore-revs` when the repository has it; whether that file could not be read comes second.")]
-pub fn blame(repo: Repo, rel: String) : (Option[[Hunk]], Bool) / File + Process {
-  let base = ["-C", repo.work_tree, "blame", "--line-porcelain", "-w", "-M", "-C"]
+const IGNORE_REVS : String = ".git-blame-ignore-revs"
+
+#[doc("Who wrote each line of a file at HEAD, with `.git-blame-ignore-revs` when the repository has it; whether that file could not be read comes second. With `copies`, lines moved or copied from the other files a commit changed belong to who wrote them there.")]
+pub fn blame(repo: Repo, rel: String, copies: Bool) : (Option[[Hunk]], Bool) / File + Process {
+  let follow = if copies { ["-C"] } else { [] }
+  let base = ["-C", repo.work_tree, "blame", "--incremental", "-w", "-M", ...follow]
   let tail = ["HEAD", "--", rel]
-  let revs = path.join(repo.work_tree, ".git-blame-ignore-revs")
-  if file.exists(revs) {
-    match run([...base, "--ignore-revs-file", ".git-blame-ignore-revs", ...tail]) {
-      Some(text) -> (Some(parse_porcelain(text)), false)
-      None -> match run(base ++ tail) {
-        Some(text) -> (Some(parse_porcelain(text)), true)
-        None -> (None, false)
+  let hunks = (args: [String]) => option.map(fold_lines(args, NO_ENTRIES, entry_row), in_file_order)
+  if file.exists(path.join(repo.work_tree, IGNORE_REVS)) {
+    match hunks([...base, "--ignore-revs-file", IGNORE_REVS, ...tail]) {
+      Some(found) -> (Some(found), false)
+      None -> {
+        let found = hunks(base ++ tail)
+        (found, found != None)
       }
     }
   } else {
-    match run(base ++ tail) {
-      Some(text) -> (Some(parse_porcelain(text)), false)
-      None -> (None, false)
-    }
+    (hunks(base ++ tail), false)
   }
 }
 
@@ -197,6 +263,9 @@ fn first_missing(repo: Repo, done: [String], rest: [String]) : String / Process 
   }
 }
 
-#[doc("Why a path cannot be blamed at HEAD, as libgit2 words it: the first part of it that HEAD's tree lacks.")]
-pub fn missing_at_head(repo: Repo, rel: String) : String / Process =
-  "the path '#{first_missing(repo, [], string.split(rel, "/"))}' does not exist in the given tree; class=Tree (14); code=NotFound (-3)"
+#[doc("Why a path cannot be blamed at HEAD, as libgit2 words it: there is no commit yet, or the first part of the path that HEAD's tree lacks.")]
+pub fn missing_at_head(repo: Repo, rel: String) : String / Process = match with_commits(repo) {
+  Err(e) -> e
+  Ok(_) ->
+    "the path '#{first_missing(repo, [], string.split(rel, "/"))}' does not exist in the given tree; class=Tree (14); code=NotFound (-3)"
+}

@@ -1,0 +1,146 @@
+# Knowledge maps: who holds the knowledge of each file, how concentrated it
+# is and whether its owner is still around, from the lines git blames on
+# each author.
+
+import collections.map
+import collections.set
+import km2.blame.{Blamed}
+import km2.git
+
+#[doc("How much a file depends on few people: one with 80% of it, one with 60%, up to three with 80%, or more.")]
+pub type Risk = RiskCritical | RiskHigh | RiskMedium | RiskLow
+
+#[doc("The risk's label as km prints it.")]
+pub fn label(r: Risk) : String = match r {
+  RiskCritical -> "CRITICAL"
+  RiskHigh -> "HIGH"
+  RiskMedium -> "MEDIUM"
+  RiskLow -> "LOW"
+}
+
+fn rank(r: Risk) : Int = match r {
+  RiskCritical -> 0
+  RiskHigh -> 1
+  RiskMedium -> 2
+  RiskLow -> 3
+}
+
+#[doc("Who owns a file: the author of most of its lines, their share, how many authors it has, its risk, and whether its owner is no longer active.")]
+pub type Ownership = {
+  path: String,
+  language: String,
+  lines: Int,
+  owner: String,
+  email: String,
+  pct: Real,
+  contributors: Int,
+  risk: Risk,
+  lost: Bool
+}
+
+#[doc("Whether the lines belong to a bot account, which holds no knowledge.")]
+pub fn is_bot(b: Blamed) : Bool =
+  string.ends_with(b.name, "[bot]") or string.contains(b.email, "[bot]@")
+
+#[doc("The risk of a file from the share of each of its authors, largest first.")]
+pub fn risk_of(shares: [Real]) : Risk {
+  let top = list.head(shares) ?? 0.0
+  let three = list.take(shares, 3) |> list.foldl(0.0, (sum, s) => sum + s)
+  if top >= 80.0 {
+    RiskCritical
+  } else if top >= 60.0 {
+    RiskHigh
+  } else if three >= 80.0 {
+    RiskMedium
+  } else {
+    RiskLow
+  }
+}
+
+#[doc("The ownership of a file from its lines by author, most lines first; none for a file without lines. With `recent`, the authors active in a window, an owner outside it means the knowledge is lost.")]
+pub fn ownership(
+  path: String,
+  language: String,
+  blames: [Blamed],
+  recent: Option[Set[String]]
+) : Option[Ownership] {
+  let owner = list.head(blames)!
+  let lines = list.map_sum(blames, b => b.lines)
+  let shares = blames | (b => int_to_real(b.lines) / int_to_real(lines) * 100.0)
+  let active = recent
+    |> option.map(who => set.contains(who, git.identity(owner.name, owner.email)))
+  Some(Ownership {
+    path: path,
+    language: language,
+    lines: lines,
+    owner: owner.name,
+    email: owner.email,
+    pct: list.head(shares) ?? 0.0,
+    contributors: list.length(blames),
+    risk: risk_of(shares),
+    lost: active == Some(false)
+  })
+}
+
+#[doc("Whether the owner's name or email contains `name`, without case.")]
+pub fn is_owned_by(f: Ownership, name: String) : Bool {
+  let wanted = string.to_lower_unicode(name)
+  string.contains(string.to_lower_unicode(f.owner), wanted)
+    or string.contains(string.to_lower_unicode(f.email), wanted)
+}
+
+fn larger_first(a: Real, b: Real) : Int = if a > b { -1 } else if a < b { 1 } else { 0 }
+
+#[doc("Files sorted by `concentration` (the owner's share, largest first), `diffusion` (most authors first) or `risk` (worst first, then the owner's share); ties keep the walk's order.")]
+pub fn sorted(files: [Ownership], by: String) : [Ownership] = match by {
+  "diffusion" -> list.sort_by(files, (a, b) => b.contributors - a.contributors)
+  "risk" -> list.sort_by(
+    files,
+    (a, b) => if a.risk == b.risk {
+      larger_first(a.pct, b.pct)
+    } else {
+      rank(a.risk) - rank(b.risk)
+    }
+  )
+  _ -> list.sort_by(files, (a, b) => larger_first(a.pct, b.pct))
+}
+
+#[doc("What an author owns: their files, the lines of those files, their languages, the worst risk among them, and how many are lost.")]
+pub type Holding = {
+  author: String,
+  files: Int,
+  lines: Int,
+  languages: Set[String],
+  worst: Risk,
+  lost: Int
+}
+
+fn add_owned(m: Map[String, Holding], f: Ownership) : Map[String, Holding] {
+  let who = git.identity(f.owner, f.email)
+  let before = map.get(m, who) ?? Holding {
+    author: f.owner,
+    files: 0,
+    lines: 0,
+    languages: set.empty(),
+    worst: RiskLow,
+    lost: 0
+  }
+  map.put(m, who, Holding {
+    ...before,
+    files: before.files + 1,
+    lines: before.lines + f.lines,
+    languages: set.insert(before.languages, f.language),
+    worst: if rank(f.risk) < rank(before.worst) { f.risk } else { before.worst },
+    lost: before.lost + (if f.lost { 1 } else { 0 })
+  })
+}
+
+#[doc("What each author owns, sorted by files (`concentration`), lines (`diffusion`) or worst risk (`risk`); ties by identity. An author goes by the name they own the first file with, in the order `sorted` gives.")]
+pub fn holdings(files: [Ownership], by: String) : [Holding] {
+  let all = map.values(sorted(files, by) |> list.foldl(%{}, add_owned))
+  match by {
+    "diffusion" -> list.sort_by(all, (a, b) => b.lines - a.lines)
+    "risk" -> list.sort_by(all, (a, b) => rank(a.worst) - rank(b.worst))
+    _ -> list.sort_by(all, (a, b) => b.files - a.files)
+  }
+}
