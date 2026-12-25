@@ -6,11 +6,12 @@ import encoding.json
 import encoding.json_bind.{JsonValue, JArr, JObj, JStr, JNum}
 import km2.file_table
 import km2.history_report
+import km2.indent
 
-#[doc("What measures a file's complexity: its total indentation, or its cyclomatic or cognitive complexity.")]
-pub type HotspotMetric = HotIndent | HotCycom | HotCogcom
+#[doc("What measures a file's complexity: its total indentation, or its cyclomatic or cognitive complexity; for a document, its lines of text.")]
+pub type HotspotMetric = HotIndent | HotCycom | HotCogcom | HotLines
 
-#[doc("The metric a value of `--complexity` names.")]
+#[doc("The metric a value of `--complexity` names; the lines of documents are not one to choose.")]
 pub fn metric_of(name: String) : Option[HotspotMetric] = match name {
   "indent" -> Some(HotIndent)
   "cycom" -> Some(HotCycom)
@@ -18,15 +19,21 @@ pub fn metric_of(name: String) : Option[HotspotMetric] = match name {
   _ -> None
 }
 
-#[doc("The metric's name, as `--complexity` takes it and the JSON writes it.")]
-pub fn name(m: HotspotMetric) : String = match m {
+fn name(m: HotspotMetric) : String = match m {
   HotIndent -> "indent"
   HotCycom -> "cycom"
   HotCogcom -> "cogcom"
+  HotLines -> "lines"
 }
 
-#[doc("A file that changed: its commits and its complexity.")]
-pub type Hotspot = { path: String, language: String, commits: Int, complexity: Int }
+#[doc("A file that changed: its commits, its complexity and what measured it.")]
+pub type Hotspot = {
+  path: String,
+  language: String,
+  commits: Int,
+  complexity: Int,
+  metric: HotspotMetric
+}
 
 #[doc("A file's score: its commits times its complexity.")]
 pub fn score(h: Hotspot) : Int = h.commits * h.complexity
@@ -41,26 +48,37 @@ pub fn sorted(files: [Hotspot], by: String) : [Hotspot] {
   files |> list.sort_by((a, b) => key(b) - key(a))
 }
 
+#[doc("The lines of a document that are not blank, comments included.")]
+pub fn lines_of_text(src: String) : Int =
+  list.length(indent.lines_of(src) |? (l => not string.is_blank(l)))
+
 # Reports.
 
-type Wording = { title: String, column: String, formula: String }
+type Wording = { title: String, column: String, formula: String, advice: String }
 
-fn wording(m: HotspotMetric) : Wording = match m {
-  HotIndent -> Wording {
-    title: "Total Indent Complexity",
-    column: "Total Indent",
-    formula: "Total Indentation (Tornhill method)"
+const CODE_ADVICE : String =
+  "High-score files are change-prone and complex — prime refactoring targets."
+
+fn code_wording(title: String, column: String, formula: String) : Wording =
+  Wording { title: title, column: column, formula: formula, advice: CODE_ADVICE }
+
+fn wording_of(m: HotspotMetric) : Wording = match m {
+  HotIndent ->
+    code_wording("Total Indent Complexity", "Total Indent", "Total Indentation (Tornhill method)")
+  HotCycom -> code_wording("Cyclomatic Complexity", "Cyclomatic", "Cyclomatic Complexity")
+  HotCogcom -> code_wording("Cognitive Complexity", "Cognitive", "Cognitive Complexity")
+  HotLines -> Wording {
+    title: "Lines",
+    column: "Lines",
+    formula: "Lines of text (documents)",
+    advice: "High-score documents are long and rewritten often — candidates to split."
   }
-  HotCycom -> Wording {
-    title: "Cyclomatic Complexity",
-    column: "Cyclomatic",
-    formula: "Cyclomatic Complexity"
-  }
-  HotCogcom -> Wording {
-    title: "Cognitive Complexity",
-    column: "Cognitive",
-    formula: "Cognitive Complexity"
-  }
+}
+
+# The words of the one metric the files shown have, or of a mix.
+fn wording(files: [Hotspot]) : Wording = match list.uniq(files | .metric) {
+  [m] -> wording_of(m)
+  _ -> code_wording("Complexity", "Complexity", "Complexity; lines of text for documents")
 }
 
 fn row(w: Int, path: String, language: String, numbers: (String, String, String)) : String {
@@ -74,11 +92,11 @@ const FIXED_WIDTH : Int = 45
 const LEAST_WIDTH : Int = 78
 
 #[doc("The table of `km hotspots`, of the files shown.")]
-pub fn table(m: HotspotMetric, files: [Hotspot]) : String =
+pub fn table(files: [Hotspot]) : String =
   if files == [] {
     "No hotspots found."
   } else {
-    let words = wording(m)
+    let words = wording(files)
     let w = file_table.widest(files | .path, 4)
     let width = w + FIXED_WIDTH
     let rows = files
@@ -88,33 +106,32 @@ pub fn table(m: HotspotMetric, files: [Hotspot]) : String =
       if width > LEAST_WIDTH { width } else { LEAST_WIDTH },
       row(w, "File", "Language", ("Commits", words.column, "Score")),
       rows,
-      "\nScore = Commits × #{words.formula}.\nHigh-score files are change-prone and complex — prime refactoring targets."
+      "\nScore = Commits × #{words.formula}.\n#{words.advice}"
     )
   }
 
-fn entry(m: HotspotMetric, h: Hotspot) : JsonValue =
+fn entry(h: Hotspot) : JsonValue =
   JObj([
     ("path", JStr(h.path)),
     ("language", JStr(h.language)),
     ("commits", JNum(h.commits)),
     ("complexity", JNum(h.complexity)),
-    ("complexity_metric", JStr(name(m))),
+    ("complexity_metric", JStr(name(h.metric))),
     ("score", JNum(score(h)))
   ])
 
 #[doc("The JSON of `km hotspots`: one entry per file.")]
-pub fn to_json(m: HotspotMetric, files: [Hotspot]) : String =
-  json.json_encode_pretty(JArr(files | (h => entry(m, h))), 2)
-
-const NONE : Hotspot = Hotspot { path: "-", language: "", commits: 0, complexity: 0 }
-
-fn first(files: [Hotspot]) : Hotspot = list.head(files) ?? NONE
+pub fn to_json(files: [Hotspot]) : String = json.json_encode_pretty(JArr(files | entry), 2)
 
 #[doc("The first file and its numbers, for `--format short`.")]
-pub fn short(files: [Hotspot]) : String {
-  let top = first(files)
-  "hotspots top:#{top.path} score:#{score(top)} commits:#{top.commits} cx:#{top.complexity}"
+pub fn short(files: [Hotspot]) : String = match files {
+  [h, ..._] ->
+    "hotspots top:#{h.path} score:#{score(h)} commits:#{h.commits} cx:#{h.complexity}"
+  [] -> "hotspots top:- score:0 commits:0 cx:0"
 }
 
 #[doc("The path of the first file, for `--format terse`.")]
-pub fn terse(files: [Hotspot]) : String = first(files).path
+pub fn terse(files: [Hotspot]) : String = match files {
+  [h, ..._] -> h.path
+  [] -> "-"
+}

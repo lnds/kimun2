@@ -7,6 +7,7 @@
 ## What the binary said that the interface does not
 
 - The complexity of `indent` is the sum of the structural depths, not of the raw ones.
+- A document (`--kind docs`, or `[kinds] docs`) is scored by its lines that are not blank, whatever `--complexity` says, and its `complexity_metric` is `lines`; the table takes its words from the files it shows, with others for a mix. Neither the help nor the ticket says so: the differential case with `--kind` over this repository found it.
 - `[hotspots] complexity` with a name that is no metric is ignored without a word, while the flag is a usage error.
 - `--since` is checked before the repository is looked up.
 - A repository without commits is an error (`reference 'refs/heads/main' not found`), exit 1.

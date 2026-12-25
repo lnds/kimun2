@@ -40,7 +40,6 @@ touched report.py 5 '#'
 touched shop.ex 2 '#'
 git_q -C "$r" mv words.kai lexicon.kai; commit "$r" renamed
 touched lexicon.kai 1 '#'
-printf 'fn fresh() {\n    if one() {\n        two();\n    }\n}\n' > "$r/untracked.rs"
 
 compare "$r" hotspots
 compare "$r" hotspots --complexity indent
@@ -64,14 +63,38 @@ for format in table json short terse; do
 done
 compare "$r" hotspots --include-tests
 compare "$r" hotspots --include-tests --complexity cogcom --include-ext rs --format json
-compare "$r" hotspots --kind docs,code --format json
+
+# Documents are scored by their lines, under any metric; the table names
+# the metric of the files it shows.
+touched guide.md 6 ''
+printf 'FROM scratch\n' > "$r/Dockerfile"
+printf '\n  \n\n' > "$r/blank.md"; : > "$r/empty.md"; printf '\t\r\ntext\r\n' > "$r/crlf.txt"
+commit "$r" infra
+for metric in indent cycom cogcom; do
+  for kinds in docs docs,infra; do
+    compare "$r" hotspots --complexity "$metric" --kind "$kinds"
+    compare "$r" hotspots --complexity "$metric" --kind "$kinds" --format json
+  done
+  compare "$r" hotspots --complexity "$metric" --kind docs,code --exclude-ext py
+  compare "$r" hotspots --complexity "$metric" --kind docs,code --exclude-ext py --format json
+  compare "$r" hotspots --complexity "$metric" --kind docs,code --exclude-ext py --top 1
+done
 compare "$r" hotspots --kind all
+compare "$r" hotspots --kind all --sort-by commits --top 2 --format short
+printf '[kinds]\ndocs = ["orders.rs"]\ncode = ["*.md"]\n' > "$r/.kimun.toml"
+compare "$r" hotspots
+compare "$r" hotspots --format json
+compare "$r" hotspots --kind docs --format json
+compare "$r" hotspots --kind docs --include-tests --format json
+rm "$r/.kimun.toml"
 compare "$r" hotspots -E '*.rs' --exclude-ext py
 compare "$r" hotspots --list-excluded
 compare "$r" hotspots tests
 compare "$r" hotspots tests --include-tests
 compare "$r/tests" hotspots ..
 compare "$r/tests" hotspots --include-tests --format json
+printf 'fn fresh() {\n    if one() {\n        two();\n    }\n}\n' > "$r/untracked.rs"
+compare "$r" hotspots
 compare "$r" hotspots untracked.rs
 compare "$r" hotspots nonexistent
 

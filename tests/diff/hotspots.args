@@ -21,6 +21,9 @@ hotspots --complexity cycom --exclude-ext py --include-tests fixtures/hotspots/s
 hotspots --complexity cogcom --exclude-ext py fixtures/hotspots/same
 hotspots --complexity cogcom --exclude-ext py --format json fixtures/hotspots/same
 hotspots --complexity cogcom --exclude-ext py --include-tests fixtures/hotspots/same
+hotspots --kind docs fixtures/hotspots/same
+hotspots --kind docs,code --format json fixtures/hotspots/same
+hotspots --kind docs --complexity cycom .
 hotspots --list-excluded fixtures/hotspots/same
 hotspots --include-ext none fixtures/hotspots/same
 hotspots nonexistent
