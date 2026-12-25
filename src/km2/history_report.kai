@@ -18,11 +18,14 @@ pub fn day(ts: Int) : String {
 #[doc("A horizontal rule `width` box-drawing characters wide.")]
 pub fn rule(width: Int) : String = string.repeat("─", width)
 
+# The stdlib's `pad_left` and `pad_right` count bytes.
+fn padding(s: String, width: Int) : String = string.repeat(" ", width - string.char_count(s))
+
 #[doc("`s` padded with spaces on the right to `width` characters, as Rust's `{:<width}` pads.")]
-pub fn left(s: String, width: Int) : String = string.pad_right(s, width, ' ')
+pub fn left(s: String, width: Int) : String = s ++ padding(s, width)
 
 #[doc("`s` padded with spaces on the left to `width` characters, as Rust's `{:>width}` pads.")]
-pub fn right(s: String, width: Int) : String = string.pad_left(s, width, ' ')
+pub fn right(s: String, width: Int) : String = padding(s, width) ++ s
 
 #[doc("km's error for a format only the CI-facing commands write.")]
 pub const CI_FORMAT_ONLY : String = loc_report.CI_FORMAT_ONLY
