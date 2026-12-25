@@ -1,0 +1,140 @@
+# The `hotspots` command: counts the commits of each file, measures the
+# complexity of those that have some, and reports both and their product.
+
+import ahu.cli
+import collections.map
+import time
+import km2.churn
+import km2.cogcom_cli
+import km2.config.{Config}
+import km2.cycom_cli
+import km2.git
+import km2.git.{Repo}
+import km2.history.{Frequency}
+import km2.history_report
+import km2.hotspots
+import km2.hotspots.{Hotspot, HotspotMetric, HotIndent, HotCycom, HotCogcom, HotLines}
+import km2.indent
+import km2.indent.{FileIndent}
+import km2.kinds.{KDocs}
+import km2.ref_side
+import km2.sources.{Source}
+import km2.syntax.{Trees}
+import km2.tree_walk
+import km2.tree_walk.{Parsed}
+import km2.walk_cli
+import km2.walk_cli.{Common}
+
+# What measures a file: a document has no complexity but its length.
+fn metric_for(m: HotspotMetric, s: Source) : HotspotMetric =
+  if s.kind == KDocs { HotLines } else { m }
+
+fn queries(m: HotspotMetric) : [String] = match m {
+  HotCycom -> cycom_cli.QUERIES
+  HotCogcom -> cogcom_cli.QUERIES
+  _ -> []
+}
+
+fn indentation(w: Common, p: Parsed) : Option[FileIndent] {
+  let (text_lines, kinds) = indent.classified(p.spec, p.src, w.exclude_tests)
+  indent.analyze(p.source.path, text_lines, kinds)
+}
+
+# A file's complexity; none when it has no code line, or no grammar for a
+# metric that needs one.
+fn complexity(m: HotspotMetric, w: Common, repo: Repo, p: Parsed) : Option[Int] / Trees = match m {
+  HotIndent -> indentation(w, p) |> option.map(.total_depth)
+  HotLines -> Some(hotspots.lines_of_text(p.src))
+  HotCycom -> list.head(cycom_cli.measured(w, Some(repo), p) | .total)
+  HotCogcom -> list.head(cogcom_cli.measured(w, Some(repo), p) | .total)
+}
+
+fn hotspot(
+  m: HotspotMetric,
+  w: Common,
+  repo: Repo,
+  freqs: Map[String, Frequency],
+  p: Parsed
+) : [Hotspot] / Trees {
+  let path = cycom_cli.shown(w, Some(repo), p)
+  let metric = metric_for(m, p.source)
+  match (map.get(freqs, path), complexity(metric, w, repo, p)) {
+    (Some(f), Some(n)) -> [
+      Hotspot {
+        path: path,
+        language: p.spec.name,
+        commits: f.commits,
+        complexity: n,
+        metric: metric
+      }
+    ]
+    _ -> []
+  }
+}
+
+fn render(format: String, files: [Hotspot]) : Result[Unit, String] / Stdout =
+  match format {
+    "json" -> Ok(Stdout.print(hotspots.to_json(files)))
+    "short" -> Ok(Stdout.print(hotspots.short(files)))
+    "terse" -> Ok(Stdout.print(hotspots.terse(files)))
+    "table" -> Ok(Stdout.print(hotspots.table(files)))
+    _ -> Err(history_report.CI_FORMAT_ONLY)
+  }
+
+fn metric(c: cli.Context, cfg: Config) : HotspotMetric =
+  (cli.text(c, "complexity")
+    |> option.or_else(() => cfg.hotspots_complexity)
+    |> option.and_then(hotspots.metric_of)) ?? HotIndent
+
+fn run(
+  c: cli.Context,
+  cfg: Config,
+  w: Common
+) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn {
+  let since = history_report.since_option(cli.text(c, "since"), time.now().secs)!
+  # The path may be a file: its directory names the repository and the files.
+  let base = ref_side.directory(w.root)
+  let repo = git.with_commits(history_report.repository(base)!)!
+  match churn.changes(repo, since) {
+    None -> Ok(())
+    Some(freqs) -> {
+      let m = metric(c, cfg)
+      let changed = churn.measured_files(w, cfg.separate)
+        |? (s => map.contains(freqs, history_report.git_path(repo, base, s.path)))
+      let at = Common { ...w, root: base }
+      let files = tree_walk.measured_all(queries(m), changed, p => hotspot(m, at, repo, freqs, p))
+        |> hotspots.sorted(cli.text(c, "sort-by") ?? "score")
+      let shown = history_report.shown_count(w.format, cli.integer(c, "top"), list.length(files))
+      render(w.format, list.take(files, shown))
+    }
+  }
+}
+
+fn run_hotspots(
+  c: cli.Context
+) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn =
+  walk_cli.walking(c, (cfg, w) => run(c, cfg, w))
+
+#[doc("The `hotspots` command, with `km hotspots`'s arguments and options.")]
+pub fn command() : cli.Command[File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn] =
+  cli.command(
+    "hotspots",
+    "Find hotspots: files that change frequently and have high complexity",
+    run_hotspots
+  )
+    |> walk_cli.with_common
+    |> walk_cli.with_top
+    |> walk_cli.with_sort_by(
+      "Sort by metric: score, commits, or complexity (default: score)",
+      "score",
+      ["score", "commits", "complexity"]
+    )
+    |> walk_cli.with_since
+    |> cli.with_option(
+      cli.text_option(
+        "complexity",
+        "Complexity metric: indent (default, Tornhill), cycom (cyclomatic), or cogcom (cognitive). Overridable via .kimun.toml [hotspots] complexity"
+      )
+        |> cli.value_name("COMPLEXITY")
+        |> cli.choices(["indent", "cycom", "cogcom"])
+    )

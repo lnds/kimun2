@@ -1,0 +1,39 @@
+hotspots fixtures/hotspots/same
+hotspots --format json fixtures/hotspots/same
+hotspots --format short fixtures/hotspots/same
+hotspots --format terse fixtures/hotspots/same
+hotspots --format github fixtures/hotspots/same
+hotspots --format codeclimate fixtures/hotspots/same
+hotspots --format gitlab fixtures/hotspots/same
+hotspots --include-tests fixtures/hotspots/same
+hotspots --include-tests --format json fixtures/hotspots/same
+hotspots --sort-by commits fixtures/hotspots/same
+hotspots --sort-by complexity --format json fixtures/hotspots/same
+hotspots --top 1 fixtures/hotspots/same
+hotspots --top 2 --format json fixtures/hotspots/same
+hotspots --top 0 fixtures/hotspots/same
+hotspots --since 5y fixtures/hotspots/same
+hotspots --since 6x fixtures/hotspots/same
+hotspots --complexity indent fixtures/hotspots/same
+hotspots --complexity cycom --exclude-ext py fixtures/hotspots/same
+hotspots --complexity cycom --exclude-ext py --format json fixtures/hotspots/same
+hotspots --complexity cycom --exclude-ext py --include-tests fixtures/hotspots/same
+hotspots --complexity cogcom --exclude-ext py fixtures/hotspots/same
+hotspots --complexity cogcom --exclude-ext py --format json fixtures/hotspots/same
+hotspots --complexity cogcom --exclude-ext py --include-tests fixtures/hotspots/same
+hotspots --kind docs fixtures/hotspots/same
+hotspots --kind docs,code --format json fixtures/hotspots/same
+hotspots --kind docs --complexity cycom .
+hotspots --list-excluded fixtures/hotspots/same
+hotspots --include-ext none fixtures/hotspots/same
+hotspots nonexistent
+hotspots .
+hotspots --format json .
+hotspots --format short .
+hotspots --since 1m .
+hotspots --include-tests --exclude-dir vendor --top 50 .
+hotspots --kind docs,infra .
+hotspots --kind all --exclude-dir vendor --format json .
+hotspots --format json src
+hotspots ../kimun
+hotspots --complexity cycom --format json ../kimun

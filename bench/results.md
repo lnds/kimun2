@@ -4,6 +4,27 @@ Measured with `bench/compare.sh`: median wall time of 10 runs after 2 warm-ups, 
 
 Machine: Apple M3 Max, 16 cores. km 0.49.0. km2 0.1.0, single-threaded. Inputs: `kimun/src` at `ebba255` (Rust, 416 files, 2.7 MB), the kaikai 0.196.3 stdlib (96 files), and kaikai 0.196.3 `stdlib`, `examples`, `tests` and `stage2` (6,255 files, 5,847 distinct, intentional syntax errors included).
 
+## `hotspots`, the history and one complexity per file, on kaikai 0.210.2 (out of budget on small inputs, on `cogcom` and on a vendored parser)
+
+`make bench` (median of 10 warm runs after 2 warm-ups, peak RSS of one run from `/usr/bin/time -l`), one input after another on a machine under heavy load (load average 70 to 120), so a time is good to some 20% and a ratio near the budget says little. Machine: Apple M3 Max, 16 cores. km 0.54.0. Inputs: this repository at `c52eebc` (61 commits that touch `src`), and from the corpus, whose clones hold one commit, `rust-lang/cargo` at `9b87fe4` (`src`), `plausible/analytics` at `e83d0ba` (`lib`, `--include-ext ex`), `lnds/kaikai` at `055c7e96d` (`stdlib`, `--include-ext kai`). Bold: over the 1.5× budget. RSS leaves out the `git` program km2 runs, whose memory is its own.
+
+| `--complexity` | Input | km ms | km2 ms | time | km MB | km2 MB | RSS |
+|---|---|--:|--:|--:|--:|--:|--:|
+| `indent` | km2 | 382 | 1185 | **3.10×** | 75.8 | 149.4 | **1.97×** |
+| `indent` | km2, without `vendor` | 128 | 181 | 1.42× | 13.6 | 11.3 | 0.83× |
+| `indent` | cargo/src | 147 | 214 | 1.46× | 17.5 | 16.8 | 0.96× |
+| `indent` | plausible/lib | 128 | 180 | 1.41× | 16.2 | 15.0 | 0.93× |
+| `indent` | kaikai stdlib | 73 | 139 | **1.92×** | 22.0 | 27.2 | 1.24× |
+| `cycom` | km2, without `vendor` | 157 | 291 | **1.85×** | 13.8 | 20.7 | 1.50× |
+| `cycom` | cargo/src | 417 | 482 | 1.16× | 18.7 | 29.5 | **1.58×** |
+| `cycom` | plausible/lib | 340 | 422 | 1.24× | 16.5 | 21.4 | 1.30× |
+| `cogcom` | cargo/src | 377 | 551 | 1.46× | 18.3 | 31.4 | **1.72×** |
+| `cogcom` | plausible/lib | 292 | 602 | **2.06×** | 16.7 | 22.1 | 1.32× |
+
+- **km2 with `vendor`** is `indent` itself: `indent .` alone takes 1142 ms against km's 381 (3.00×) and 146.3 MB against 73.7, in the same session. The input holds the generated parsers of the grammars, one of them with a total indentation of 392,083, and `structural_depths` keeps a list of the lines and their depths.
+- **Small inputs** pay for running `git` twice and, with `cycom` and `cogcom`, for compiling the queries. `churn .` is 169 ms against 112 (1.50×).
+- **`cycom` and `cogcom`** cost what those commands cost, recorded below, with the history read before; a file without commits in the window is not parsed.
+
 ## `report`, one read and one parse per file for every section, on kaikai 0.210.1 (time in budget; out of budget on Elixir and Kaikai memory)
 
 `make bench` (median of 10 warm runs after 2 warm-ups, peak RSS of one run from `/usr/bin/time -l`), `report --include-ext rs`, `ex` or `kai` for both and `report` alone on django, one input after another on a machine under load (load average 16 when the last one ended). Machine: Apple M3 Max, 16 cores. km 0.54.0. Inputs, from the corpus: `rust-lang/cargo` at `9b87fe4` (`src`), `phoenixframework/phoenix` at `37d3421` (`lib`), `plausible/analytics` at `e83d0ba` (`lib`), `lnds/kaikai` at `055c7e96d` (`stdlib`), `django/django` at `29d2c0b` (`django`). `kimun/src`, the usual Rust input, was not at hand. Bold: over the 1.5× budget.

@@ -12,9 +12,11 @@ import km2.syntax.{Trees, listed}
 import km2.tree_walk.{Parsed}
 import km2.walk_cli.{Common}
 
-const QUERIES : [String] = ["cycom", "cogcom"]
+#[doc("The queries `measured` reads: the cyclomatic one gives the functions.")]
+pub const QUERIES : [String] = ["cycom", "cogcom"]
 
-fn of_text(w: Common, repo: Option[git.Repo], p: Parsed) : [FileCycom] / Trees =
+#[doc("The cognitive complexity of a parsed file; none when it has no code.")]
+pub fn measured(w: Common, repo: Option[git.Repo], p: Parsed) : [FileCycom] / Trees =
   match Trees.captures_each(p.grammar, QUERIES, p.src) {
     [functions, increments] -> {
       let path = cycom_cli.shown(w, repo, p)
@@ -35,7 +37,7 @@ fn of_text(w: Common, repo: Option[git.Repo], p: Parsed) : [FileCycom] / Trees =
 fn run_cogcom(
   c: cli.Context
 ) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn =
-  cycom_cli.run_complexity(c, cogcom_report.scale(), QUERIES, of_text)
+  cycom_cli.run_complexity(c, cogcom_report.scale(), QUERIES, measured)
 
 #[doc("The `cogcom` command, with `km cogcom`'s arguments and options.")]
 pub fn command() : cli.Command[File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn] =

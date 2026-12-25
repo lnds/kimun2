@@ -190,6 +190,21 @@ fn churn_of(
     })
 }
 
+#[doc("How often and when each file changed, by its path in the repository; none, after saying so on stderr, when no commit is in the window.")]
+pub fn changes(
+  repo: Repo,
+  since: Option[Int]
+) : Option[Map[String, Frequency]] / Process + Stderr {
+  history_report.warn_if_shallow(repo, walk_cli.SHALLOW)
+  let freqs = history.frequencies(repo, since)
+  if map.is_empty(freqs) {
+    Stderr.eprint(history_report.no_commits(since))
+    None
+  } else {
+    Some(freqs)
+  }
+}
+
 fn churn(
   c: cli.Context,
   cfg: Config,
@@ -198,19 +213,17 @@ fn churn(
   let repo = history_report.repository(w.root)!
   let now = time.now().secs
   let since = history_report.since_option(cli.text(c, "since"), now)!
-  history_report.warn_if_shallow(repo, walk_cli.SHALLOW)
-  let freqs = history.frequencies(repo, since)
-  if map.is_empty(freqs) {
-    Stderr.eprint(history_report.no_commits(since))
-    Ok(())
-  } else {
-    let files = churn_of(repo, w, code_files(w, cfg.separate), freqs, (since, now))
-      |> sorted(cli.text(c, "sort-by") ?? "commits")
-    render(
-      w.format,
-      files,
-      history_report.shown_count(w.format, cli.integer(c, "top"), list.length(files))
-    )
+  match changes(repo, since) {
+    None -> Ok(())
+    Some(freqs) -> {
+      let files = churn_of(repo, w, code_files(w, cfg.separate), freqs, (since, now))
+        |> sorted(cli.text(c, "sort-by") ?? "commits")
+      render(
+        w.format,
+        files,
+        history_report.shown_count(w.format, cli.integer(c, "top"), list.length(files))
+      )
+    }
   }
 }
 
@@ -233,7 +246,4 @@ pub fn command() : cli.Command[File + Env + Process + Stdout + Stderr + Clock + 
       "commits",
       ["commits", "rate", "file"]
     )
-    |> cli.with_option(
-      cli.text_option("since", "Only consider commits since this time (e.g. 6m, 1y, 30d)")
-        |> cli.value_name("SINCE")
-    )
+    |> walk_cli.with_since
