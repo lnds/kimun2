@@ -90,13 +90,14 @@ fn output(args: [String]) : String / Process = match process.pipe_errs("git", ar
   }
 }
 
-#[doc("Where a directory sits in its repository: the working tree, and the directory's path within it.")]
-pub type Repo = { work_tree: String, prefix: String, shallow: Bool }
+#[doc("Where a directory sits in its repository: the working tree, and the directory's path within it; whether it is a shallow clone, and whether HEAD names a commit.")]
+pub type Repo = { work_tree: String, prefix: String, shallow: Bool, born: Bool }
 
 const NOT_FOUND : String = "; class=Repository (6); code=NotFound (-3)"
 
 # One `rev-parse` answers everything: a bare repository stops at the
-# working tree, after saying it is bare.
+# working tree, after saying it is bare, and one without commits gives
+# `HEAD` back in place of a commit.
 fn located(root: String) : Result[Repo, String] / Process =
   match string.lines(
     output([
@@ -106,13 +107,15 @@ fn located(root: String) : Result[Repo, String] / Process =
       "--is-bare-repository",
       "--is-shallow-repository",
       "--show-prefix",
-      "--show-toplevel"
+      "--show-toplevel",
+      "HEAD"
     ])
   ) {
-    ["false", shallow, prefix, top, ..._] -> Ok(Repo {
+    ["false", shallow, prefix, top, ...head] -> Ok(Repo {
       work_tree: top,
       prefix: string.drop_suffix(prefix, "/") ?? prefix,
-      shallow: shallow == "true"
+      shallow: shallow == "true",
+      born: list.any(head, is_header)
     })
     ["true", ..._] -> Err("bare repositories are not supported")
     _ -> Err("could not find repository at '#{root}'#{NOT_FOUND}")
@@ -130,6 +133,15 @@ pub fn discover(root: String) : Result[Repo, String] / File + Process =
 
 #[doc("Whether the repository is a shallow clone.")]
 pub fn is_shallow(repo: Repo) : Bool = repo.shallow
+
+#[doc("The repository when it has a commit, or libgit2's message for the branch that has none yet.")]
+pub fn with_commits(repo: Repo) : Result[Repo, String] / Process =
+  if repo.born {
+    Ok(repo)
+  } else {
+    let branch = run(["-C", repo.work_tree, "symbolic-ref", "HEAD"]) ?? "HEAD"
+    Err("reference '#{string.trim(branch)}' not found; class=Reference (4)")
+  }
 
 fn is_hex(c: Char) : Bool = char.is_digit(c) or list.contains(string.chars("abcdefABCDEF"), c)
 
@@ -251,6 +263,9 @@ fn first_missing(repo: Repo, done: [String], rest: [String]) : String / Process 
   }
 }
 
-#[doc("Why a path cannot be blamed at HEAD, as libgit2 words it: the first part of it that HEAD's tree lacks.")]
-pub fn missing_at_head(repo: Repo, rel: String) : String / Process =
-  "the path '#{first_missing(repo, [], string.split(rel, "/"))}' does not exist in the given tree; class=Tree (14); code=NotFound (-3)"
+#[doc("Why a path cannot be blamed at HEAD, as libgit2 words it: there is no commit yet, or the first part of the path that HEAD's tree lacks.")]
+pub fn missing_at_head(repo: Repo, rel: String) : String / Process = match with_commits(repo) {
+  Err(e) -> e
+  Ok(_) ->
+    "the path '#{first_missing(repo, [], string.split(rel, "/"))}' does not exist in the given tree; class=Tree (14); code=NotFound (-3)"
+}

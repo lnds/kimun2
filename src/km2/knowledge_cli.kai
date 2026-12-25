@@ -10,6 +10,7 @@ import km2.bus_factor
 import km2.bus_factor_report
 import km2.churn
 import km2.config.{Config}
+import km2.git
 import km2.git.{Repo}
 import km2.history
 import km2.history_report
@@ -126,9 +127,17 @@ fn window(c: cli.Context) : Result[Option[Int], String] / Clock =
     since -> history_report.since_option(since, time.now().secs)
   }
 
-fn active_since(repo: Repo, since: Int) : Set[String] / Process + Stderr {
-  history_report.warn_if_shallow(repo, walk_cli.SHALLOW)
-  history.recent_authors(repo, since)
+# Who is active, when a window was asked for.
+fn active(
+  repo: Repo,
+  since: Option[Int]
+) : Result[Option[Set[String]], String] / Process + Stderr = match since {
+  None -> Ok(None)
+  Some(ts) -> {
+    let read = git.with_commits(repo)!
+    history_report.warn_if_shallow(read, walk_cli.SHALLOW)
+    Ok(Some(history.recent_authors(read, ts)))
+  }
 }
 
 fn output(
@@ -137,7 +146,7 @@ fn output(
   w: Common
 ) : Result[String, String] / File + Env + Process + Stderr + Clock + Spawn {
   let repo = history_report.repository(ref_side.directory(w.root))!
-  let recent = (window(c)!) |> option.map(since => active_since(repo, since))
+  let recent = active(repo, window(c)!)!
   let copies = cfg.blame_copies and (not cli.boolean(c, "no-copies"))
   let files = owned(repo, w, cfg.separate, copies, recent)
   let by = cli.text(c, "sort-by") ?? "concentration"

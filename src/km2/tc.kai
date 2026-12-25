@@ -298,10 +298,7 @@ pub fn command() : cli.Command[File + Env + Process + Stdout + Stderr + Clock + 
         |> cli.value_name("SORT_BY")
         |> cli.choices(["strength", "shared"])
     )
-    |> cli.with_option(
-      cli.text_option("since", "Only consider commits since this time (e.g. 6m, 1y, 30d)")
-        |> cli.value_name("SINCE")
-    )
+    |> walk_cli.with_since
     |> cli.with_option(
       count_option(
         "min-degree",

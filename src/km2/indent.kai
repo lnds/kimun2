@@ -158,12 +158,13 @@ fn json_label(c: Complexity) : String = match c {
   IndentUngraded -> "ungraded"
 }
 
-#[doc("A file's indentation: its code lines, the standard deviation and the maximum of their depths.")]
+#[doc("A file's indentation: its code lines, and the standard deviation, the maximum and the sum of their depths.")]
 pub type FileIndent = {
   path: String,
   code_lines: Int,
   stddev: Real,
   max_depth: Int,
+  total_depth: Int,
   complexity: Complexity
 }
 
@@ -203,6 +204,7 @@ pub fn analyze(path: String, text_lines: [String], kinds: [LineKind]) : Option[F
         code_lines: n,
         stddev: sd,
         max_depth: depths |> list.foldl(0, (m, d) => if d > m { d } else { m }),
+        total_depth: depths |> list.foldl(0, (n, d) => n + d),
         complexity: complexity_of(sd, n)
       })
     }

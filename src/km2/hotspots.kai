@@ -1,0 +1,137 @@
+# Hotspots: files that change often and are complex, after Adam Tornhill's
+# "Your Code as a Crime Scene". A file's score is its commits times its
+# complexity.
+
+import encoding.json
+import encoding.json_bind.{JsonValue, JArr, JObj, JStr, JNum}
+import km2.file_table
+import km2.history_report
+import km2.indent
+
+#[doc("What measures a file's complexity: its total indentation, or its cyclomatic or cognitive complexity; for a document, its lines of text.")]
+pub type HotspotMetric = HotIndent | HotCycom | HotCogcom | HotLines
+
+#[doc("The metric a value of `--complexity` names; the lines of documents are not one to choose.")]
+pub fn metric_of(name: String) : Option[HotspotMetric] = match name {
+  "indent" -> Some(HotIndent)
+  "cycom" -> Some(HotCycom)
+  "cogcom" -> Some(HotCogcom)
+  _ -> None
+}
+
+fn name(m: HotspotMetric) : String = match m {
+  HotIndent -> "indent"
+  HotCycom -> "cycom"
+  HotCogcom -> "cogcom"
+  HotLines -> "lines"
+}
+
+#[doc("A file that changed: its commits, its complexity and what measured it.")]
+pub type Hotspot = {
+  path: String,
+  language: String,
+  commits: Int,
+  complexity: Int,
+  metric: HotspotMetric
+}
+
+#[doc("A file's score: its commits times its complexity.")]
+pub fn score(h: Hotspot) : Int = h.commits * h.complexity
+
+#[doc("Files by `commits`, `complexity` or score, highest first; ties keep the walk's order.")]
+pub fn sorted(files: [Hotspot], by: String) : [Hotspot] {
+  let key = match by {
+    "commits" -> (h: Hotspot) => h.commits
+    "complexity" -> (h: Hotspot) => h.complexity
+    _ -> score
+  }
+  files |> list.sort_by((a, b) => key(b) - key(a))
+}
+
+#[doc("The lines of a document that are not blank, comments included.")]
+pub fn lines_of_text(src: String) : Int =
+  list.length(indent.lines_of(src) |? (l => not string.is_blank(l)))
+
+# Reports.
+
+type Wording = { title: String, column: String, formula: String, advice: String }
+
+const CODE_ADVICE : String =
+  "High-score files are change-prone and complex — prime refactoring targets."
+
+fn code_wording(title: String, column: String, formula: String) : Wording =
+  Wording { title: title, column: column, formula: formula, advice: CODE_ADVICE }
+
+fn wording_of(m: HotspotMetric) : Wording = match m {
+  HotIndent ->
+    code_wording("Total Indent Complexity", "Total Indent", "Total Indentation (Tornhill method)")
+  HotCycom -> code_wording("Cyclomatic Complexity", "Cyclomatic", "Cyclomatic Complexity")
+  HotCogcom -> code_wording("Cognitive Complexity", "Cognitive", "Cognitive Complexity")
+  HotLines -> Wording {
+    title: "Lines",
+    column: "Lines",
+    formula: "Lines of text (documents)",
+    advice: "High-score documents are long and rewritten often — candidates to split."
+  }
+}
+
+# The words of the one metric the files shown have, or of a mix.
+fn wording(files: [Hotspot]) : Wording = match list.uniq(files | .metric) {
+  [m] -> wording_of(m)
+  _ -> code_wording("Complexity", "Complexity", "Complexity; lines of text for documents")
+}
+
+fn row(w: Int, path: String, language: String, numbers: (String, String, String)) : String {
+  let (commits, complexity, total) = numbers
+  let r = history_report.right
+  " #{history_report.left(path, w)}  #{r(language, 10)} #{r(commits, 7)} #{r(complexity, 12)} #{r(total, 10)}"
+}
+
+const FIXED_WIDTH : Int = 45
+
+const LEAST_WIDTH : Int = 78
+
+#[doc("The table of `km hotspots`, of the files shown.")]
+pub fn table(files: [Hotspot]) : String =
+  if files == [] {
+    "No hotspots found."
+  } else {
+    let words = wording(files)
+    let w = file_table.widest(files | .path, 4)
+    let width = w + FIXED_WIDTH
+    let rows = files
+      | (h => row(w, h.path, h.language, ("#{h.commits}", "#{h.complexity}", "#{score(h)}")))
+    file_table.framed(
+      "Hotspots (Commits × #{words.title})",
+      if width > LEAST_WIDTH { width } else { LEAST_WIDTH },
+      row(w, "File", "Language", ("Commits", words.column, "Score")),
+      rows,
+      "\nScore = Commits × #{words.formula}.\n#{words.advice}"
+    )
+  }
+
+fn entry(h: Hotspot) : JsonValue =
+  JObj([
+    ("path", JStr(h.path)),
+    ("language", JStr(h.language)),
+    ("commits", JNum(h.commits)),
+    ("complexity", JNum(h.complexity)),
+    ("complexity_metric", JStr(name(h.metric))),
+    ("score", JNum(score(h)))
+  ])
+
+#[doc("The JSON of `km hotspots`: one entry per file.")]
+pub fn to_json(files: [Hotspot]) : String = json.json_encode_pretty(JArr(files | entry), 2)
+
+#[doc("The first file and its numbers, for `--format short`.")]
+pub fn short(files: [Hotspot]) : String = match files {
+  [h, ..._] ->
+    "hotspots top:#{h.path} score:#{score(h)} commits:#{h.commits} cx:#{h.complexity}"
+  [] -> "hotspots top:- score:0 commits:0 cx:0"
+}
+
+#[doc("The path of the first file, for `--format terse`.")]
+pub fn terse(files: [Hotspot]) : String = match files {
+  [h, ..._] -> h.path
+  [] -> "-"
+}

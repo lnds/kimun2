@@ -160,6 +160,10 @@ compare "$r" knowledge --bus-factor
 mkdir -p "$TMP/no-repository"; lines free 2 ../no-repository/a.rs
 compare "$TMP/no-repository" knowledge
 compare "$TMP/no-repository" knowledge missing
+r=$TMP/no-commits
+git_q init -q "$r"; lines new 2 a.rs
+compare "$r" knowledge
+compare "$r" knowledge --since 1y --bus-factor
 r=$TMP/no-code
 git_q init -q "$r"; echo "only words" > "$r/README.md"; : > "$r/empty.rs"
 signed Ana ana@example.com 30

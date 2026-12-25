@@ -269,6 +269,14 @@ pub fn with_sort_by[e](
         |> cli.choices(values)
     )
 
+#[doc("Adds km's `--since`, the window of the commands that read history.")]
+pub fn with_since[e](cmd: cli.Command[e]) : cli.Command[e] =
+  cmd
+    |> cli.with_option(
+      cli.text_option("since", "Only consider commits since this time (e.g. 6m, 1y, 30d)")
+        |> cli.value_name("SINCE")
+    )
+
 #[doc("Adds km's `--top` for a report of files: rows of the table, every file in JSON unless given.")]
 pub fn with_top[e](cmd: cli.Command[e]) : cli.Command[e] =
   cmd
