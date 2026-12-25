@@ -7,6 +7,7 @@ import km2.cogcom_cli
 import km2.cycom_cli
 import km2.dups_cli
 import km2.hal_cli
+import km2.hotspots_cli
 import km2.indent
 import km2.loc_cli
 import km2.mi_cli
@@ -43,6 +44,7 @@ pub fn application() : cli.App[File + Env + Process + Stdout + Stderr + Clock + 
     |> cli.add_command(age.command())
     |> cli.add_command(authors.command())
     |> cli.add_command(tc.command())
+    |> cli.add_command(hotspots_cli.command())
 
 #[doc("Runs km2 against `argv` and returns the process exit code, with km's exit codes.")]
 pub fn run(argv: [String]) : Int / Stdout + Stderr + File + Env + Process + Clock + Ffi + Spawn =

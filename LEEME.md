@@ -4,13 +4,13 @@ Métricas de código sobre árboles de sintaxis: el sucesor de [km (Kimün)](htt
 
 km2 apunta a reemplazar a `km` sin cambios para quien lo usa: los mismos comandos, flags, formatos de salida, esquema JSON y `.kimun.toml`, con mejores mediciones donde un árbol de sintaxis ve lo que una lectura léxica no alcanza. Hasta llegar a la paridad, `km` sigue siendo la herramienta a usar.
 
-Estado: `loc`, `indent`, `dups`, `churn`, `age`, `authors` y `tc` están portados, con todas las opciones y formatos de sus pares en `km`. `cycom`, `cogcom`, `hal`, `mi`, `miv`, `smells` y `score` están portados para Rust, Elixir y Kaikai, los lenguajes que km2 analiza; `km cycom`, `km cogcom`, `km hal`, `km mi`, `km miv`, `km smells` y `km score` miden además una treintena de lenguajes que km2 deja fuera hasta incorporar sus gramáticas. `report` también está portado: sus líneas, duplicación e indentación abarcan todos los lenguajes, y sus secciones de Halstead, complejidad ciclomática e índice de mantenibilidad, esos tres. Los demás comandos todavía no están implementados.
+Estado: `loc`, `indent`, `dups`, `churn`, `age`, `authors` y `tc` están portados, con todas las opciones y formatos de sus pares en `km`. `cycom`, `cogcom`, `hal`, `mi`, `miv`, `smells` y `score` están portados para Rust, Elixir y Kaikai, los lenguajes que km2 analiza; `km cycom`, `km cogcom`, `km hal`, `km mi`, `km miv`, `km smells` y `km score` miden además una treintena de lenguajes que km2 deja fuera hasta incorporar sus gramáticas. `report` también está portado: sus líneas, duplicación e indentación abarcan todos los lenguajes, y sus secciones de Halstead, complejidad ciclomática e índice de mantenibilidad, esos tres. Lo mismo `hotspots`: todos los lenguajes por indentación, su valor por omisión, y esos tres con `--complexity cycom` o `cogcom`. Los demás comandos todavía no están implementados.
 
 `score` califica un proyecto solo por los archivos que analiza: en un repositorio que mezcla lenguajes la nota es la de su código Rust, Elixir y Kaikai, y en uno sin ninguno de ellos no hay nada que calificar, así que `--fail-below` y `--fail-if-worse` pasan con una nota. Para los demás lenguajes conviene dejar esas compuertas en `km`.
 
 ## Compilación
 
-Requiere la última versión publicada de kaikai y de `km` (`make toolchain` muestra las versiones que encuentra), `jq` para el control de calidad, y `git` para `loc --by-author`, `dups --fail-on-increase`, `churn`, `age`, `authors`, `smells --since-ref`, `score --trend` y `score diff`.
+Requiere la última versión publicada de kaikai y de `km` (`make toolchain` muestra las versiones que encuentra), `jq` para el control de calidad, y `git` para `loc --by-author`, `dups --fail-on-increase`, `churn`, `age`, `authors`, `tc`, `hotspots`, `smells --since-ref`, `score --trend` y `score diff`.
 
 ```sh
 make build   # ./km2
@@ -21,6 +21,7 @@ make corpus  # el corpus de lenguajes: lo descarga y lo compara con km (red, var
 make diff-matrix CASES=score  # los casos diferenciales de un comando
 make score-files DIR=src FILTERS="--include-ext kai"  # `score` archivo por archivo contra km, cada diferencia con la métrica que la causa
 make report-files DIR=src FILTERS="--include-ext kai"  # `report` archivo por archivo contra km, cada diferencia con el comando que la causa
+make hotspots-files DIR=.  # `hotspots` archivo por archivo contra km, con cada diferencia rastreada hasta su comando
 make bench DIR=src ARGS="score --include-ext kai"  # tiempo y memoria de un comando contra km
 ```
 
@@ -96,6 +97,10 @@ Cada valor que km2 informa distinto de `km` porque mide mejor, y por qué. Cada 
 | `report` | `mi_score`, `level` de un archivo Rust con tests en línea | el índice sobre todas las líneas de código y de comentario del archivo, incluidos sus tests, aunque el volumen y la complejidad los dejan fuera (64.6 donde `km mi` dice 78.5) | el índice de `mi` y `miv`, sin los tests; con `--include-tests` ambos coinciden | El índice lee el mismo código para sus tres entradas. El `report` de km discrepa de sus propios `mi` y `miv`; el de km2, no. |
 | `report` | `total_count`, `entries` de `halstead`, `cyclomatic`, `mi_visual_studio`, `mi_verifysoft` | los archivos de una treintena de lenguajes más | solo los de Rust, Elixir y Kaikai | km2 lista lo que analiza. Las líneas, la duplicación y la indentación abarcan todos los lenguajes, como en km. |
 | `report` | `path` de un archivo analizado por sí solo fuera de un repositorio git | vacío | el nombre del archivo | Una fila nombra su archivo. |
+| `hotspots` | `complexity`, `score` con `--complexity cycom` | el total de `km cycom` | el del `cycom` de km2 | `hotspots` no tiene escala propia: valen igual las filas de `cycom` de más arriba, y el orden de los archivos las sigue. |
+| `hotspots` | `complexity`, `score` con `--complexity cogcom` | el total de `km cogcom` | el del `cogcom` de km2 | Lo mismo, por las filas de `cogcom` de más arriba. |
+| `hotspots` | los archivos listados con `--complexity cycom` o `cogcom` | también los de una treintena de lenguajes más | solo los de Rust, Elixir y Kaikai | km2 lista lo que analiza. Por indentación, el valor por omisión, abarca todos los lenguajes, como km. |
+| `hotspots` | `path` de un archivo analizado por sí solo | una barra tras su nombre (`src/main.rs/`) | la ruta del archivo (`src/main.rs`) | Una fila nombra su archivo. |
 
 ### Cuánto se mueve una nota
 
@@ -122,7 +127,8 @@ Donde km2 todavía no se comporta como `km` porque a kaikai o a ahu le falta alg
 
 | Comportamiento | km | km2 | Aguas arriba |
 |---|---|---|---|
-| `churn`, `age`: un renombre cerca del umbral de similitud del 50 % | lo sigue según puntúa libgit2 | lo sigue según puntúa `git log -M` | km2 lee la historia con el programa `git`; kaikai no tiene enlace a libgit2. En `lnds/kaikai`, difieren 5 de 879 archivos. |
+| `churn`, `age`, `hotspots`: un renombre cerca del umbral de similitud del 50 % | lo sigue según puntúa libgit2 | lo sigue según puntúa `git log -M` | km2 lee la historia con el programa `git`; kaikai no tiene enlace a libgit2. En `lnds/kaikai`, difieren 5 de 879 archivos. |
+| `churn`, `hotspots`: un archivo renombrado cuando los commits en torno al renombre comparten la fecha de commit | cuenta o no los commits anteriores al renombre, según el repositorio | los cuenta siempre | El orden por fecha de libgit2 deja esos commits sin orden fijo, así que km puede encontrar los más antiguos antes que el renombre. |
 | `authors`: `last_active` de un autor cuyos commits comparten la fecha de commit | la fecha de autor de un commit anterior (visto en `lnds/kimun` y `phoenixframework/phoenix`, un autor en cada uno) | la fecha de autor del commit más nuevo | El orden por fecha de libgit2 deja sin orden fijo los commits con la misma fecha de commit, así que km puede encontrar antes uno más antiguo. |
 | `smells --since-ref` con una referencia que no resuelve (`HEAD^!`, `a..b`, `@{u}` sin upstream), o una dada aparte de su opción y que empieza con `-` (`--since-ref -x`) | la razón de libgit2 (`failed to parse revision specifier - Invalid pattern ...`), salida 1; para `--since-ref -x`, el error de uso de clap, salida 2 | `revspec '...' not found`, salida 1, en todos esos casos | km2 lee el repositorio con el programa `git`: el código de salida es el de km y la razón no. ahu.cli toma `-x` por el valor de la opción, donde clap lo toma por una opción; `--since-ref=-x` sale con 1 en ambos. |
 | `score --gate-scope changed`: un archivo renombrado cerca del umbral de similitud del 50 % | emparejado con su ruta anterior según puntúa libgit2 | emparejado según puntúa `git diff -M` | Como en `churn`: el archivo puede tomarse por nuevo, sin puntaje del cual bajar, o al revés. |

@@ -1,0 +1,58 @@
+import km2.config
+import km2.git
+import km2.git.{Repo}
+import km2.hotspots
+import km2.hotspots.{Hotspot, HotIndent, HotCycom, HotCogcom}
+import km2.indent
+import km2.lines.{Code}
+
+fn spot(path: String, commits: Int, complexity: Int) : Hotspot =
+  Hotspot { path: path, language: "Rust", commits: commits, complexity: complexity }
+
+fn spots() : [Hotspot] = [spot("a.rs", 2, 6), spot("b.rs", 5, 1), spot("c.rs", 3, 4)]
+
+fn paths(by: String) : [String] = hotspots.sorted(spots(), by) | .path
+
+test "files sort by score, commits or complexity, and ties keep their order" {
+  assert paths("score") == ["a.rs", "c.rs", "b.rs"]
+  assert paths("commits") == ["b.rs", "c.rs", "a.rs"]
+  assert paths("complexity") == ["a.rs", "c.rs", "b.rs"]
+}
+
+test "a metric is named by its command, and any other name is none" {
+  assert hotspots.metric_of("indent") == Some(HotIndent)
+  assert hotspots.metric_of("cycom") == Some(HotCycom)
+  assert hotspots.metric_of("cogcom") == Some(HotCogcom)
+  assert hotspots.metric_of("CYCOM") == None
+}
+
+test "a path column is as wide as its paths show and padded by characters, as km's" {
+  let rows = string.lines(hotspots.table(HotCycom, [spot("数.rs", 2, 3), spot("ab.rs", 1, 1)]))
+  assert list.nth(rows, 2) == Some(" File     Language Commits   Cyclomatic      Score")
+  assert list.nth(rows, 4) == Some(" 数.rs         Rust       2           3          6")
+  assert list.nth(rows, 5) == Some(" ab.rs        Rust       1           1          1")
+}
+
+test "without files each format says so" {
+  assert hotspots.table(HotIndent, []) == "No hotspots found."
+  assert hotspots.to_json(HotIndent, []) == "[]"
+  assert hotspots.short([]) == "hotspots top:- score:0 commits:0 cx:0"
+  assert hotspots.terse([]) == "-"
+}
+
+test "the total indentation adds the structural depth of every code line" {
+  let f = indent.analyze("a", ["f(", "        a,", "        b)", "    c"], [Code, Code, Code, Code])
+  assert (f |> option.map(.total_depth)) == Some(3)
+}
+
+test "[hotspots] complexity is read" {
+  let c = config.parse("[hotspots]\ncomplexity = \"cycom\"\n") ?? config.DEFAULT
+  assert c.hotspots_complexity == Some("cycom")
+  assert config.DEFAULT.hotspots_complexity == None
+}
+
+test "a repository with a commit passes, and one without names its branch" {
+  let here = Repo { work_tree: ".", prefix: "", shallow: false, born: true }
+  assert git.with_commits(here) == Ok(here)
+  assert git.with_commits(Repo { ...here, born: false }) != Ok(here)
+}

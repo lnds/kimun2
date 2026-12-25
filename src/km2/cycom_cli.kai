@@ -19,7 +19,8 @@ import km2.tree_walk.{Parsed}
 import km2.walk_cli
 import km2.walk_cli.{Common}
 
-const QUERY : String = "cycom"
+#[doc("The queries `measured` reads.")]
+pub const QUERIES : [String] = ["cycom"]
 
 #[doc("The line ranges of a file the analysis leaves out: its inline Rust test blocks, unless tests are included.")]
 pub fn tests_left_out(w: Common, p: Parsed) : [(Int, Int)] =
@@ -29,8 +30,9 @@ pub fn tests_left_out(w: Common, p: Parsed) : [(Int, Int)] =
 pub fn shown(w: Common, repo: Option[git.Repo], p: Parsed) : String =
   indent.shown(repo, w.root, p.source.path)
 
-fn of_text(w: Common, repo: Option[git.Repo], p: Parsed) : [FileCycom] / Trees {
-  let caps = listed(Trees.captures(p.grammar, QUERY, p.src))
+#[doc("The cyclomatic complexity of a parsed file; none when it has no code.")]
+pub fn measured(w: Common, repo: Option[git.Repo], p: Parsed) : [FileCycom] / Trees {
+  let caps = QUERIES || (q => listed(Trees.captures(p.grammar, q, p.src)))
   match cycom.analyze(shown(w, repo, p), p.spec.name, p.src, tests_left_out(w, p), caps) {
     Some(f) -> [f]
     None -> []
@@ -108,7 +110,7 @@ pub fn with_complexity_options[e](cmd: cli.Command[e]) : cli.Command[e] =
 fn run_cycom(
   c: cli.Context
 ) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn =
-  run_complexity(c, cycom_report.scale(), [QUERY], of_text)
+  run_complexity(c, cycom_report.scale(), QUERIES, measured)
 
 #[doc("The `cycom` command, with `km cycom`'s arguments and options.")]
 pub fn command() : cli.Command[File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn] =

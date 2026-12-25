@@ -30,7 +30,8 @@ pub type Config = {
   smells_max_lines: Option[Int],
   smells_max_params: Option[Int],
   score_model: Option[String],
-  score_fail_below: Option[String]
+  score_fail_below: Option[String],
+  hotspots_complexity: Option[String]
 }
 
 #[doc("The configuration of a project without `.kimun.toml`.")]
@@ -52,7 +53,8 @@ pub const DEFAULT : Config = Config {
   smells_max_lines: None,
   smells_max_params: None,
   score_model: None,
-  score_fail_below: None
+  score_fail_below: None,
+  hotspots_complexity: None
 }
 
 type Table = [Pair[String, TomlValue]]
@@ -184,7 +186,8 @@ fn of_table(root: Table) : Config =
     smells_max_lines: count(root, "smells", "max_lines"),
     smells_max_params: count(root, "smells", "max_params"),
     score_model: text(root, "score", "model"),
-    score_fail_below: text(root, "score", "fail_below")
+    score_fail_below: text(root, "score", "fail_below"),
+    hotspots_complexity: text(root, "hotspots", "complexity")
   }
 
 #[doc("Reads a configuration's text: `None` when it is not TOML or a value has the wrong type.")]
