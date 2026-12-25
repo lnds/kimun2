@@ -1,0 +1,45 @@
+knowledge fixtures/knowledge/same
+knowledge --format json fixtures/knowledge/same
+knowledge --format short fixtures/knowledge/same
+knowledge --format terse fixtures/knowledge/same
+knowledge --format github fixtures/knowledge/same
+knowledge --format codeclimate fixtures/knowledge/same
+knowledge --format gitlab fixtures/knowledge/same
+knowledge --top 1 fixtures/knowledge/same
+knowledge --top 0 fixtures/knowledge/same
+knowledge --top 1 --format json fixtures/knowledge/same
+knowledge --sort-by diffusion --format json fixtures/knowledge/same
+knowledge --sort-by risk fixtures/knowledge/same
+knowledge --include-tests fixtures/knowledge/same
+knowledge --include-ext py --format json fixtures/knowledge/same
+knowledge --exclude-ext .RS fixtures/knowledge/same
+knowledge --exclude-dir billing fixtures/knowledge/same
+knowledge -E billing/** fixtures/knowledge/same
+knowledge --kind docs fixtures/knowledge/same
+knowledge --kind all --format json fixtures/knowledge/same
+knowledge --no-gitignore --format short fixtures/knowledge/same
+knowledge --list-excluded fixtures/knowledge/same
+knowledge --no-copies --format json fixtures/knowledge/same
+knowledge --since 1d fixtures/knowledge/same
+knowledge --since 10y --risk-only fixtures/knowledge/same
+knowledge --risk-only fixtures/knowledge/same
+knowledge --since soon fixtures/knowledge/same
+knowledge --author nobody fixtures/knowledge/same
+knowledge --summary fixtures/knowledge/same
+knowledge --summary --format json fixtures/knowledge/same
+knowledge --summary --format short fixtures/knowledge/same
+knowledge --summary --format terse fixtures/knowledge/same
+knowledge --bus-factor fixtures/knowledge/same
+knowledge --bus-factor --format json fixtures/knowledge/same
+knowledge --bus-factor --format short fixtures/knowledge/same
+knowledge --bus-factor --format terse fixtures/knowledge/same
+knowledge --bus-factor --since 10y fixtures/knowledge/same
+knowledge --bus-factor --bus-factor-threshold 80 --format json fixtures/knowledge/same
+knowledge fixtures/empty
+knowledge --format json fixtures/empty
+knowledge --summary fixtures/empty
+knowledge --bus-factor fixtures/empty
+knowledge --bus-factor --format json fixtures/empty
+knowledge fixtures/nowhere
+knowledge --exclude-dir vendor --format json .
+knowledge --exclude-dir vendor --since 1m --bus-factor .

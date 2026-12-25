@@ -8,9 +8,11 @@ import time
 import encoding.json
 import encoding.json_bind.{JsonValue, JArr, JObj, JStr, JNum}
 import text
+import km2.blame
+import km2.blame.{Blamed}
 import km2.generated
 import km2.git
-import km2.git.{Hunk, Repo}
+import km2.git.{Repo}
 import km2.history
 import km2.history_report
 import km2.sources
@@ -18,39 +20,7 @@ import km2.sources.{Source}
 import km2.walk_cli
 import km2.walk_cli.{Common}
 
-#[doc("One author's lines in one file, and the time of the newest of them.")]
-pub type Blamed = { name: String, email: String, lines: Int, last: Int }
-
 fn later(a: Int, b: Int) : Int = if a > b { a } else { b }
-
-fn compare_owners(a: (String, Blamed), b: (String, Blamed)) : Int =
-  if a.snd.lines != b.snd.lines {
-    b.snd.lines - a.snd.lines
-  } else if a.snd.last != b.snd.last {
-    if a.snd.last > b.snd.last { -1 } else { 1 }
-  } else if a.fst < b.fst {
-    -1
-  } else if b.fst < a.fst {
-    1
-  } else {
-    0
-  }
-
-#[doc("The lines of each author of a file, most lines first, then the newest, then the identity.")]
-pub fn per_author(hunks: [Hunk]) : [Blamed] {
-  let by_identity = hunks
-    |> list.foldl(%{}, (m, h) => {
-      let who = git.identity(h.author, h.email)
-      let before =
-        map.get(m, who) ?? Blamed { name: h.author, email: h.email, lines: 0, last: h.time }
-      map.put(m, who, Blamed {
-        ...before,
-        lines: before.lines + h.lines,
-        last: later(before.last, h.time)
-      })
-    })
-  map.to_pairs(by_identity) | (p => (p.fst, p.snd)) |> list.sort_by(compare_owners) | .snd
-}
 
 #[doc("An author across the files: the files they own, their lines, the languages they wrote, and when they were last active.")]
 pub type Summary = {
@@ -104,16 +74,9 @@ fn languages_of(s: Summary) : [String] = set.to_list(s.languages) |> list.sort_b
 
 fn languages_text(s: Summary) : String = string.join(languages_of(s), ", ")
 
-fn pad_display(s: String, width: Int) : String {
-  let n = text.display_width(s)
-  if n >= width { s } else { s ++ string.repeat(" ", width - n) }
-}
-
-fn widest(xs: [Int], least: Int) : Int =
-  xs |> list.foldl(least, (w, n) => if n > w { n } else { w })
-
 #[doc("The table of `km authors`.")]
 pub fn table(authors: [Summary]) : String {
+  let widest = history_report.widest
   let col_author = widest(authors | (a => text.display_width(a.name)), text.display_width("Author"))
   let col_langs = widest(authors | (a => string.byte_length(languages_text(a))), 9)
   let rule = history_report.rule(
@@ -122,7 +85,7 @@ pub fn table(authors: [Summary]) : String {
   let l = history_report.left
   let r = history_report.right
   let line =
-    (author: String, owned: String, lines: String, langs: String, day: String) => " #{pad_display(author, col_author)} #{r(owned, COL_OWNED)} #{r(lines, COL_LINES)}  #{l(langs, col_langs)} #{r(day, COL_DATE)}"
+    (author: String, owned: String, lines: String, langs: String, day: String) => " #{history_report.left_display(author, col_author)} #{r(owned, COL_OWNED)} #{r(lines, COL_LINES)}  #{l(langs, col_langs)} #{r(day, COL_DATE)}"
   [
     rule,
     line("Author", "Owned", "Lines", "Languages", "Last Active"),
@@ -160,8 +123,6 @@ pub fn short(authors: [Summary]) : String {
   "authors count:#{list.length(authors)} files:#{files} lines:#{lines}"
 }
 
-type Walked = { files: [(String, [Blamed])], warned: Bool }
-
 fn render(format: String, authors: [Summary]) : Result[Unit, String] / Stdout = match format {
   "json" -> Ok(Stdout.print(to_json(authors)))
   "short" -> Ok(Stdout.print(short(authors)))
@@ -170,26 +131,20 @@ fn render(format: String, authors: [Summary]) : Result[Unit, String] / Stdout = 
   _ -> Err(history_report.CI_FORMAT_ONLY)
 }
 
-type Blaming = { repo: Repo, root: String, since: Option[Int] }
-
-fn since_kept(hunks: [Hunk], since: Option[Int]) : [Hunk] = match since {
-  Some(ts) -> hunks |? (h => h.committed >= ts)
-  None -> hunks
-}
-
-fn blame_source(b: Blaming, acc: Walked, s: Source) : Walked / File + Process + Stderr {
-  let rel = history_report.git_path(b.repo, b.root, s.path)
-  let (hunks, fell_back) = git.blame(b.repo, rel)
-  if hunks == None {
-    Stderr.eprint("warning: blame #{rel}: #{git.missing_at_head(b.repo, rel)}")
-  }
-  if fell_back and (not acc.warned) {
-    Stderr.eprint("warning: git blame cannot read .git-blame-ignore-revs; blaming without it")
-  }
-  let blames = per_author(since_kept(hunks ?? [], b.since))
-  let files =
-    if blames == [] { acc.files } else { [(sources.refined(s).spec.name, blames), ...acc.files] }
-  Walked { files: files, warned: acc.warned or fell_back }
+# The language of each file and its lines by author, without the files that
+# have none.
+fn blamed(
+  repo: Repo,
+  root: String,
+  since: Option[Int],
+  files: [Source]
+) : [(String, [Blamed])] / File + Process + Stderr + Spawn {
+  let rels = files | (s => history_report.git_path(repo, root, s.path))
+  list.zip(files, blame.authors_or_warn(repo, rels, true, since))
+    || (f => match f.snd {
+      [] -> []
+      blames -> [(sources.refined(f.fst).spec.name, blames)]
+    })
 }
 
 fn report(
@@ -207,21 +162,18 @@ fn report(
 fn authors(
   c: cli.Context,
   w: Common
-) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock {
+) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock + Spawn {
   let repo = history_report.repository(w.root)!
   let since = history_report.since_option(cli.text(c, "since"), time.now().secs)!
   let found = walk_cli.walked_sources(w)
   history_report.warn_if_shallow(repo, walk_cli.SHALLOW)
-  let b = Blaming { repo: repo, root: w.root, since: since }
-  let walked = found
-    |? (s => not generated.is_generated(s.path))
-    |> list.foldl(Walked { files: [], warned: false }, (acc, s) => blame_source(b, acc, s))
-  report(w.format, repo, list.reverse(walked.files))
+  let files = found |? (s => not generated.is_generated(s.path))
+  report(w.format, repo, blamed(repo, w.root, since, files))
 }
 
 fn run_authors(
   c: cli.Context
-) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock =
+) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock + Spawn =
   walk_cli.walking(c, (_cfg, w) => authors(c, w))
 
 #[doc("The `authors` command, with `km authors`'s arguments and options.")]

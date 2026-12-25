@@ -21,7 +21,9 @@ fn options(c: cli.Context, w: Common) : Options =
     by_author: cli.boolean(c, "by-author")
   }
 
-fn run_loc(c: cli.Context) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock {
+fn run_loc(
+  c: cli.Context
+) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock + Spawn {
   let w = walk_cli.common(c, config.load())!
   let o = options(c, w)
   let out = if o.list_excluded {

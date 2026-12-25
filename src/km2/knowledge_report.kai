@@ -1,0 +1,174 @@
+# The reports of `knowledge`: the ownership of each file, and what each
+# author owns.
+
+import collections.set
+import encoding.json
+import encoding.json_bind.{JsonValue, JArr, JBool, JObj, JStr, JNum, JReal}
+import math.real
+import text
+import km2.history_report
+import km2.knowledge
+import km2.knowledge.{Ownership, Holding, RiskCritical}
+
+const MIN_WIDTH : Int = 78
+
+fn ruled(title: String, head: String, rows: [String], width: Int) : [String] {
+  let rule = history_report.rule(history_report.widest([width], MIN_WIDTH))
+  [title, rule, head, rule, ...rows, rule]
+}
+
+const COL_LANG : Int = 10
+
+const COL_LINES : Int = 7
+
+const COL_PCT : Int = 5
+
+const COL_CONTRIB : Int = 7
+
+const COL_RISK : Int = 8
+
+const FIXED_WIDTH : Int = 9 + COL_LANG + COL_LINES + COL_PCT + COL_CONTRIB + COL_RISK
+
+fn file_row(f: Ownership, col_path: Int, col_owner: Int) : String {
+  let r = history_report.right
+  let pct = "#{real.to_fixed(f.pct, 0)}%"
+  " #{history_report.left(f.path, col_path)}  #{r(f.language, COL_LANG)} #{r("#{f.lines}", COL_LINES)}  #{history_report.left_display(f.owner, col_owner)} #{r(pct, COL_PCT)} #{r("#{f.contributors}", COL_CONTRIB)} #{r(knowledge.label(f.risk), COL_RISK)}"
+}
+
+# The lost files among those shown, after how many there are in all.
+fn losses(shown: [Ownership], lost: Int) : [String] =
+  if lost == 0 {
+    []
+  } else {
+    let listed = shown |? .lost
+    let n = list.length(listed)
+    let more = if lost > n { " (#{n} shown)" } else { "" }
+    [
+      "",
+      "Files with knowledge loss risk (primary owner inactive): #{lost}#{more}",
+      ...listed | (f => "  #{f.path} (#{f.owner})")
+    ]
+  }
+
+fn lost_count(files: [Ownership]) : Int = list.count(files, f => f.lost)
+
+fn critical_count(files: [Ownership]) : Int = list.count(files, f => f.risk == RiskCritical)
+
+#[doc("The table of `km knowledge`: the first `shown` files, and those at risk of knowledge loss.")]
+pub fn table(files: [Ownership], shown: Int) : String = match list.take(files, shown) {
+  [] -> "No files found for knowledge map analysis."
+  rows -> {
+    let r = history_report.right
+    let widest = history_report.widest
+    let col_path = widest(rows | (f => text.display_width(f.path)), 4)
+    let col_owner = widest(rows | (f => text.display_width(f.owner)), 5)
+    let head =
+      " #{history_report.left("File", col_path)}  #{r("Language", COL_LANG)} #{r("Lines", COL_LINES)}  #{history_report.left("Owner", col_owner)} #{r("Own%", COL_PCT)} #{r("Contrib", COL_CONTRIB)} #{r("Risk", COL_RISK)}"
+    let body = rows | (f => file_row(f, col_path, col_owner))
+    let map =
+      ruled("Knowledge Map — Code Ownership", head, body, col_path + col_owner + FIXED_WIDTH)
+    string.join(map ++ losses(rows, lost_count(files)), "\n")
+  }
+}
+
+fn file_entry(f: Ownership) : JsonValue =
+  JObj([
+    ("path", JStr(f.path)),
+    ("language", JStr(f.language)),
+    ("total_lines", JNum(f.lines)),
+    ("primary_owner", JStr(f.owner)),
+    ("ownership_pct", JReal(real.round(f.pct * 10.0) / 10.0)),
+    ("contributors", JNum(f.contributors)),
+    ("risk", JStr(knowledge.label(f.risk))),
+    ("knowledge_loss", JBool(f.lost))
+  ])
+
+#[doc("The JSON of `km knowledge`: one entry per file.")]
+pub fn to_json(files: [Ownership]) : String = json.json_encode_pretty(JArr(files | file_entry), 2)
+
+#[doc("The one-line summary of `--format short`.")]
+pub fn short(files: [Ownership]) : String =
+  "knowledge files:#{list.length(files)} critical:#{critical_count(files)} loss_risk:#{lost_count(files)}"
+
+#[doc("The headline of `--format terse`: the files at critical risk.")]
+pub fn terse(files: [Ownership]) : String = "#{critical_count(files)}"
+
+#[doc("The files in the format asked for, of which a table and JSON list the first `shown`.")]
+pub fn rendered(format: String, files: [Ownership], shown: Int) : Result[String, String] =
+  match format {
+    "json" -> Ok(to_json(list.take(files, shown)))
+    "short" -> Ok(short(files))
+    "terse" -> Ok(terse(files))
+    "table" -> Ok(table(files, shown))
+    _ -> Err(history_report.CI_FORMAT_ONLY)
+  }
+
+const COL_FILES : Int = 5
+
+const COL_LOSS : Int = 4
+
+const SUMMARY_WIDTH : Int = 8 + COL_FILES + COL_LINES + COL_RISK + COL_LOSS
+
+fn byte_order(a: String, b: String) : Int = if a < b { -1 } else if b < a { 1 } else { 0 }
+
+fn languages_of(h: Holding) : [String] = set.to_list(h.languages) |> list.sort_by(byte_order)
+
+fn languages_text(h: Holding) : String = string.join(languages_of(h), ", ")
+
+# km pads the author to a width in columns and then in characters.
+fn author_cell(name: String, col: Int) : String =
+  history_report.left(history_report.left_display(name, col), col)
+
+fn holding_row(h: Holding, col_author: Int, col_langs: Int) : String {
+  let r = history_report.right
+  " #{author_cell(h.author, col_author)}  #{r("#{h.files}", COL_FILES)} #{r("#{h.lines}", COL_LINES)}  #{history_report.left(languages_text(h), col_langs)} #{r(knowledge.label(h.worst), COL_RISK)} #{r("#{h.lost}", COL_LOSS)}"
+}
+
+#[doc("The table of `km knowledge --summary`.")]
+pub fn summary_table(holdings: [Holding]) : String =
+  if holdings == [] {
+    "No ownership data found."
+  } else {
+    let r = history_report.right
+    let widest = history_report.widest
+    let col_author = widest(holdings | (h => text.display_width(h.author)), 6)
+    let col_langs = widest(holdings | (h => string.byte_length(languages_text(h))), 9)
+    let head =
+      " #{history_report.left("Author", col_author)}  #{r("Files", COL_FILES)} #{r("Lines", COL_LINES)}  #{history_report.left("Languages", col_langs)} #{r("Risk", COL_RISK)} #{r("Loss", COL_LOSS)}"
+    let body = holdings | (h => holding_row(h, col_author, col_langs))
+    ruled(
+      "Knowledge Summary — Ownership by Author",
+      head,
+      body,
+      col_author + col_langs + SUMMARY_WIDTH
+    )
+      |> string.join("\n")
+  }
+
+fn holding_entry(h: Holding) : JsonValue =
+  JObj([
+    ("author", JStr(h.author)),
+    ("files_owned", JNum(h.files)),
+    ("total_lines", JNum(h.lines)),
+    ("languages", JArr(languages_of(h) | JStr)),
+    ("worst_risk", JStr(knowledge.label(h.worst))),
+    ("knowledge_loss_files", JNum(h.lost))
+  ])
+
+#[doc("The JSON of `km knowledge --summary`: one entry per author.")]
+pub fn summary_json(holdings: [Holding]) : String =
+  json.json_encode_pretty(JArr(holdings | holding_entry), 2)
+
+#[doc("The authors in the format asked for, all of those given.")]
+pub fn summary_rendered(format: String, holdings: [Holding]) : Result[String, String] =
+  match format {
+    "json" -> Ok(summary_json(holdings))
+    "short" -> Ok(summary_short(holdings))
+    "terse" -> Ok("#{list.length(holdings)}")
+    "table" -> Ok(summary_table(holdings))
+    _ -> Err(history_report.CI_FORMAT_ONLY)
+  }
+
+#[doc("The one-line summary of `--summary --format short`.")]
+pub fn summary_short(holdings: [Holding]) : String =
+  "knowledge-summary authors:#{list.length(holdings)} files:#{list.map_sum(holdings, h => h.files)} loss_risk:#{list.map_sum(holdings, h => h.lost)}"

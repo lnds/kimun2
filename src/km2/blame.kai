@@ -1,0 +1,128 @@
+# The blame of many files, for the commands that say who owns the code:
+# `git blame` runs for several files at once, and each worker takes the next
+# file when it is done with one, so that a slow file holds back no other.
+
+import actor.{with_mailbox}
+import collections.map
+import spawn
+import km2.git
+import km2.git.{Hunk, Repo}
+
+#[doc("One author's lines in one file, and the time of the newest of them.")]
+pub type Blamed = { name: String, email: String, lines: Int, last: Int }
+
+fn later(a: Int, b: Int) : Int = if a > b { a } else { b }
+
+fn compare_owners(a: Blamed, b: Blamed) : Int =
+  if a.lines == b.lines { b.last - a.last } else { b.lines - a.lines }
+
+#[doc("The lines of each author of a file, most lines first, then the newest, then the identity.")]
+pub fn per_author(hunks: [Hunk]) : [Blamed] {
+  let by_identity = hunks
+    |> list.foldl(%{}, (m, h) => {
+      let who = git.identity(h.author, h.email)
+      let before =
+        map.get(m, who) ?? Blamed { name: h.author, email: h.email, lines: 0, last: h.time }
+      map.put(m, who, Blamed {
+        ...before,
+        lines: before.lines + h.lines,
+        last: later(before.last, h.time)
+      })
+    })
+  map.values(by_identity) |> list.sort_by(compare_owners)
+}
+
+# A file to blame, by its place among those asked for.
+type Job = { place: Int, rel: String }
+
+# What a worker keeps of the blame of a file, and whether it was read
+# without the revisions to ignore.
+type Answer[r] = { place: Int, kept: Option[r], fell_back: Bool }
+
+# A worker asking for its next file; `None` tells it there is none left.
+type Request = NextJob(Pid[Option[Job]])
+
+# How many files are blamed at once: each is a `git` process of its own.
+const WORKERS : Int = 12
+
+fn work[r](
+  repo: Repo,
+  copies: Bool,
+  keep: ([Hunk]) -> r,
+  giver: Pid[Request],
+  done: [Answer[r]]
+) : [Answer[r]] / Actor[Option[Job]] + File + Process {
+  Actor.send(giver, NextJob(Actor.self()))
+  match Actor.receive() {
+    None -> done
+    Some(job) -> {
+      let (hunks, fell_back) = git.blame(repo, job.rel, copies)
+      let answer =
+        Answer { place: job.place, kept: hunks |> option.map(keep), fell_back: fell_back }
+      work(repo, copies, keep, giver, [answer, ...done])
+    }
+  }
+}
+
+# Answers a request with each of `turns`.
+fn hand_out(turns: [Option[Job]]) : Unit / Actor[Request] =
+  turns
+    |! (turn => {
+      let NextJob(worker) = Actor.receive()
+      Actor.send(worker, turn)
+    })
+
+fn answers[r](
+  repo: Repo,
+  jobs: [Job],
+  copies: Bool,
+  keep: ([Hunk]) -> r
+) : [Answer[r]] / File + Process + Spawn {
+  let workers = list.take(jobs, WORKERS)
+  let turns = (jobs | Some) ++ (workers | (_job => None))
+  with_mailbox(() => {
+    let giver = Actor.self()
+    nursery { n ->
+      let fibers =
+        workers | (_job => n.spawn(() => with_mailbox(() => work(repo, copies, keep, giver, []))))
+      hand_out(turns)
+      fibers || (f => n.await(f))
+    }
+  })
+}
+
+#[doc("What `keep` makes of who wrote each line of each file at HEAD, in the order of the files, none for one that cannot be blamed; says once on stderr that `.git-blame-ignore-revs` cannot be read. See `git.blame` for `copies`.")]
+pub fn each[r](
+  repo: Repo,
+  rels: [String],
+  copies: Bool,
+  keep: ([Hunk]) -> r
+) : [Option[r]] / File + Process + Stderr + Spawn {
+  let jobs = list.enumerate(rels) | (p => Job { place: p.fst, rel: p.snd })
+  let found = answers(repo, jobs, copies, keep) |> list.sort_by((a, b) => a.place - b.place)
+  if list.any(found, a => a.fell_back) {
+    Stderr.eprint("warning: git blame cannot read .git-blame-ignore-revs; blaming without it")
+  }
+  found | .kept
+}
+
+fn since_kept(hunks: [Hunk], since: Option[Int]) : [Hunk] = match since {
+  Some(ts) -> hunks |? (h => h.committed >= ts)
+  None -> hunks
+}
+
+#[doc("The lines of each author of each file at HEAD, as `per_author` orders them, only those committed since a time when one is given; with a warning on stderr for each file that cannot be blamed, which has no lines.")]
+pub fn authors_or_warn(
+  repo: Repo,
+  rels: [String],
+  copies: Bool,
+  since: Option[Int]
+) : [[Blamed]] / File + Process + Stderr + Spawn =
+  list.zip(rels, each(repo, rels, copies, hunks => per_author(since_kept(hunks, since))))
+    | (p => match p.snd {
+      Some(blames) -> blames
+      None -> {
+        Stderr.eprint("warning: blame #{p.fst}: #{git.missing_at_head(repo, p.fst)}")
+        []
+      }
+    })

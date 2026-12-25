@@ -4,13 +4,13 @@ Métricas de código sobre árboles de sintaxis: el sucesor de [km (Kimün)](htt
 
 km2 apunta a reemplazar a `km` sin cambios para quien lo usa: los mismos comandos, flags, formatos de salida, esquema JSON y `.kimun.toml`, con mejores mediciones donde un árbol de sintaxis ve lo que una lectura léxica no alcanza. Hasta llegar a la paridad, `km` sigue siendo la herramienta a usar.
 
-Estado: `loc`, `indent`, `dups`, `churn`, `age`, `authors` y `tc` están portados, con todas las opciones y formatos de sus pares en `km`. `cycom`, `cogcom`, `hal`, `mi`, `miv`, `smells` y `score` están portados para Rust, Elixir y Kaikai, los lenguajes que km2 analiza; `km cycom`, `km cogcom`, `km hal`, `km mi`, `km miv`, `km smells` y `km score` miden además una treintena de lenguajes que km2 deja fuera hasta incorporar sus gramáticas. `report` también está portado: sus líneas, duplicación e indentación abarcan todos los lenguajes, y sus secciones de Halstead, complejidad ciclomática e índice de mantenibilidad, esos tres. Los demás comandos todavía no están implementados.
+Estado: `loc`, `indent`, `dups`, `churn`, `age`, `authors`, `knowledge` y `tc` están portados, con todas las opciones y formatos de sus pares en `km`. `cycom`, `cogcom`, `hal`, `mi`, `miv`, `smells` y `score` están portados para Rust, Elixir y Kaikai, los lenguajes que km2 analiza; `km cycom`, `km cogcom`, `km hal`, `km mi`, `km miv`, `km smells` y `km score` miden además una treintena de lenguajes que km2 deja fuera hasta incorporar sus gramáticas. `report` también está portado: sus líneas, duplicación e indentación abarcan todos los lenguajes, y sus secciones de Halstead, complejidad ciclomática e índice de mantenibilidad, esos tres. Los demás comandos todavía no están implementados.
 
 `score` califica un proyecto solo por los archivos que analiza: en un repositorio que mezcla lenguajes la nota es la de su código Rust, Elixir y Kaikai, y en uno sin ninguno de ellos no hay nada que calificar, así que `--fail-below` y `--fail-if-worse` pasan con una nota. Para los demás lenguajes conviene dejar esas compuertas en `km`.
 
 ## Compilación
 
-Requiere la última versión publicada de kaikai y de `km` (`make toolchain` muestra las versiones que encuentra), `jq` para el control de calidad, y `git` para `loc --by-author`, `dups --fail-on-increase`, `churn`, `age`, `authors`, `smells --since-ref`, `score --trend` y `score diff`.
+Requiere la última versión publicada de kaikai y de `km` (`make toolchain` muestra las versiones que encuentra), `jq` para el control de calidad, y `git` para `loc --by-author`, `dups --fail-on-increase`, `churn`, `age`, `authors`, `knowledge`, `smells --since-ref`, `score --trend` y `score diff`.
 
 ```sh
 make build   # ./km2
@@ -21,6 +21,7 @@ make corpus  # el corpus de lenguajes: lo descarga y lo compara con km (red, var
 make diff-matrix CASES=score  # los casos diferenciales de un comando
 make score-files DIR=src FILTERS="--include-ext kai"  # `score` archivo por archivo contra km, cada diferencia con la métrica que la causa
 make report-files DIR=src FILTERS="--include-ext kai"  # `report` archivo por archivo contra km, cada diferencia con el comando que la causa
+make knowledge-files DIR=../kimun  # `knowledge` archivo por archivo y autor por autor contra km, sobre un repositorio con su historia
 make bench DIR=src ARGS="score --include-ext kai"  # tiempo y memoria de un comando contra km
 ```
 
@@ -96,6 +97,7 @@ Cada valor que km2 informa distinto de `km` porque mide mejor, y por qué. Cada 
 | `report` | `mi_score`, `level` de un archivo Rust con tests en línea | el índice sobre todas las líneas de código y de comentario del archivo, incluidos sus tests, aunque el volumen y la complejidad los dejan fuera (64.6 donde `km mi` dice 78.5) | el índice de `mi` y `miv`, sin los tests; con `--include-tests` ambos coinciden | El índice lee el mismo código para sus tres entradas. El `report` de km discrepa de sus propios `mi` y `miv`; el de km2, no. |
 | `report` | `total_count`, `entries` de `halstead`, `cyclomatic`, `mi_visual_studio`, `mi_verifysoft` | los archivos de una treintena de lenguajes más | solo los de Rust, Elixir y Kaikai | km2 lista lo que analiza. Las líneas, la duplicación y la indentación abarcan todos los lenguajes, como en km. |
 | `report` | `path` de un archivo analizado por sí solo fuera de un repositorio git | vacío | el nombre del archivo | Una fila nombra su archivo. |
+| `knowledge` | todos los campos, cuando la ruta analizada es un archivo | ningún archivo, tras avisar que `file.rs/` no es un árbol | la autoría del archivo | km le pide a git el archivo como si fuera un directorio. Fijado en `tools/diff-knowledge.sh`. |
 
 ### Cuánto se mueve una nota
 

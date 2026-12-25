@@ -1,0 +1,145 @@
+# The reports of `knowledge --bus-factor`.
+
+import encoding.json
+import encoding.json_bind.{JsonValue, JArr, JBool, JObj, JStr, JNum, JReal}
+import math.real
+import text
+import km2.bus_factor
+import km2.bus_factor.{BusFactor, Contributor}
+import km2.history_report
+
+fn risk(factor: Int) : String = match factor {
+  0 -> "CRITICAL — the authors of most of the code are already gone"
+  1 -> "CRITICAL — one person holds most project knowledge"
+  2 -> "HIGH — two people hold critical knowledge"
+  3 -> "MODERATE — three people hold critical knowledge"
+  _ -> "LOW — knowledge is distributed across several contributors"
+}
+
+fn whole(x: Real) : String = real.to_fixed(x, 0)
+
+fn inactivity(b: BusFactor, since: Option[String]) : [String] =
+  match (b.orphaned_by_inactivity, since) {
+    (Some(pct), Some(window)) if pct > 0.0 -> [
+      " #{whole(pct)}% of the code is already in files whose authors have not committed in #{window}."
+    ]
+    _ -> []
+  }
+
+fn departure(b: BusFactor) : [String] =
+  match list.last(b.contributors || (c => option_list(c.orphaned))) {
+    None -> []
+    Some(pct) -> {
+      let who = if b.factor == 1 {
+        "this contributor leaves"
+      } else {
+        "these #{b.factor} contributors leave"
+      }
+      [" If #{who}, #{whole(pct)}% of the code is in files with no author left."]
+    }
+  }
+
+fn option_list(x: Option[Real]) : [Real] = match x {
+  Some(v) -> [v]
+  None -> []
+}
+
+fn summary(b: BusFactor, since: Option[String]) : [String] =
+  [
+    "Project Bus Factor: #{b.factor}",
+    "",
+    ...inactivity(b, since),
+    ...departure(b),
+    " Risk: #{risk(b.factor)}",
+    " Authors of a file hold at least #{whole(bus_factor.AUTHOR_SHARE * 100.0)}% of the lines of its main author; files weigh by lines; threshold #{whole(b.threshold)}%."
+  ]
+
+fn listed_name(c: Contributor) : String =
+  if c.active == Some(false) { "#{c.author} (inactive)" } else { c.author }
+
+fn row(place: Int, c: Contributor, col: Int) : String {
+  let r = history_report.right
+  let orphaned = (c.orphaned |> option.map(pct => "#{r(real.to_fixed(pct, 1), 7)}%")) ?? ""
+  " #{r("#{place}", 4)}  #{history_report.left_display(listed_name(c), col)}  #{r("#{c.files}", 5)}  #{r("#{c.lines}", 8)}  #{r(real.to_fixed(c.pct, 2), 6)}%  #{r(orphaned, 8)}"
+}
+
+fn contributors_table(b: BusFactor, top: Int) : [String] {
+  let r = history_report.right
+  let shown = list.take(b.contributors, b.factor + top)
+  let col = history_report.widest(shown | (c => text.display_width(listed_name(c))), 6)
+  let rule = history_report.rule(history_report.widest([col + 40], 70))
+  let hidden = list.length(b.contributors) - list.length(shown)
+  let head =
+    " #{r("Rank", 4)}  #{history_report.left("Author", col)}  #{r("Files", 5)}  #{r("Lines", 8)}  #{r("Share", 7)}  #{r("Orphaned", 8)}"
+  let more = if hidden > 0 { [" #{hidden} more contributors (see --top)"] } else { [] }
+  [
+    rule,
+    head,
+    rule,
+    ...list.enumerate(shown) | (p => row(p.fst + 1, p.snd, col)),
+    rule,
+    ...more
+  ]
+}
+
+#[doc("The report of `km knowledge --bus-factor`: the factor, what it means, and the contributors counted in it with `top` more. `since` is the window as the user gave it.")]
+pub fn table(b: BusFactor, top: Int, since: Option[String]) : String =
+  if b.lines == 0 {
+    "No blame data found for bus factor analysis."
+  } else {
+    string.join(summary(b, since) ++ ["", ...contributors_table(b, top)], "\n")
+  }
+
+#[doc("The one-line summary of `--bus-factor --format short`.")]
+pub fn short(b: BusFactor) : String {
+  let inactive = (b.orphaned_by_inactivity
+    |> option.map(pct => " orphaned_by_inactivity:#{real.to_fixed(pct, 1)}")) ?? ""
+  "bus-factor factor:#{b.factor} threshold:#{whole(b.threshold)} files:#{b.files} lines:#{b.lines} contributors:#{list.length(b.contributors)}#{inactive}"
+}
+
+fn hundredths(x: Real) : JsonValue = JReal(real.round(x * 100.0) / 100.0)
+
+# A field that is left out when it has no value.
+fn field[a](name: String, value: Option[a], encode: (a) -> JsonValue) : [(String, JsonValue)] =
+  match value {
+    Some(v) -> [(name, encode(v))]
+    None -> []
+  }
+
+fn entry(c: Contributor) : JsonValue =
+  JObj([
+    ("author", JStr(c.author)),
+    ("files", JNum(c.files)),
+    ("lines", JNum(c.lines)),
+    ("pct", hundredths(c.pct)),
+    ...field("orphaned_pct", c.orphaned, hundredths),
+    ("is_critical", JBool(c.orphaned != None)),
+    ...field("active", c.active, JBool)
+  ])
+
+#[doc("The JSON of `km knowledge --bus-factor`.")]
+pub fn to_json(b: BusFactor) : String =
+  JObj([
+    ("factor", JNum(b.factor)),
+    ("threshold", JReal(b.threshold)),
+    ("author_share", JReal(bus_factor.AUTHOR_SHARE)),
+    ("total_files", JNum(b.files)),
+    ("total_lines", JNum(b.lines)),
+    ...field("orphaned_by_inactivity", b.orphaned_by_inactivity, hundredths),
+    ("contributors", JArr(b.contributors | entry))
+  ])
+    |> json.json_encode_pretty(2)
+
+#[doc("The bus factor in the format asked for; see `table` for `top` and `since`.")]
+pub fn rendered(
+  format: String,
+  b: BusFactor,
+  top: Int,
+  since: Option[String]
+) : Result[String, String] = match format {
+  "json" -> Ok(to_json(b))
+  "short" -> Ok(short(b))
+  "terse" -> Ok("#{b.factor}")
+  "table" -> Ok(table(b, top, since))
+  _ -> Err(history_report.CI_FORMAT_ONLY)
+}

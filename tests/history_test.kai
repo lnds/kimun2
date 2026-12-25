@@ -1,4 +1,5 @@
 import collections.map
+import collections.set
 import km2.history
 import km2.history.{Frequency}
 
@@ -47,6 +48,12 @@ test "a rename that keeps the content is no change, and renames chain" {
 test "since stops the walk at the first older commit" {
   let log = commit(300, [modified("a.rs")]) ++ commit(100, [modified("a.rs")])
   assert freq(log, Some(200), "a.rs") == Some(Frequency { commits: 1, first: 300, last: 300 })
+}
+
+test "the authors of a window are those before the first commit older than it" {
+  let commits = [("ana", 300), ("bo", 200), ("cy", 100), ("di", 250)]
+  assert set.to_list(history.authors_since(commits, 200)) == ["ana", "bo"]
+  assert set.is_empty(history.authors_since(commits, 301))
 }
 
 test "paths with spaces and non-ASCII names survive" {

@@ -1,0 +1,152 @@
+import collections.set
+import km2.blame.{Blamed}
+import km2.bus_factor
+import km2.bus_factor_report
+import km2.cli
+import km2.config
+import km2.knowledge
+import km2.knowledge.{Ownership, RiskCritical, RiskHigh, RiskMedium, RiskLow}
+import km2.knowledge_report
+
+fn by(name: String, lines: Int) : Blamed =
+  Blamed { name: name, email: "#{string.to_lower(name)}@x.org", lines: lines, last: 0 }
+
+fn owned(path: String, language: String, blames: [Blamed]) : [Ownership] =
+  match knowledge.ownership(path, language, blames, Some(set.from(["ana@x.org"]))) {
+    Some(o) -> [o]
+    None -> []
+  }
+
+test "the risk of a file is that of its owner's share, then of its first three authors" {
+  assert knowledge.risk_of([80.0, 20.0]) == RiskCritical
+  assert knowledge.risk_of([79.9, 20.1]) == RiskHigh
+  assert knowledge.risk_of([60.0, 40.0]) == RiskHigh
+  assert knowledge.risk_of([40.0, 30.0, 10.0, 10.0, 10.0]) == RiskMedium
+  assert knowledge.risk_of([25.0, 25.0, 25.0, 25.0]) == RiskLow
+}
+
+test "knowledge is lost when the owner is outside the window, never without one" {
+  let blames = [by("Bo", 5), by("Ana", 3)]
+  let known = knowledge.ownership("a.rs", "Rust", blames, None)
+  assert (known |> option.map(.lost)) == Some(false)
+  assert (owned("a.rs", "Rust", blames) | .lost) == [true]
+  assert (owned("a.rs", "Rust", blames) | .pct) == [62.5]
+  assert (owned("b.rs", "Rust", [by("Ana", 1)]) | .lost) == [false]
+  assert owned("c.rs", "Rust", []) == []
+}
+
+test "bots are told by the end of their name or by their address" {
+  assert knowledge.is_bot(by("dependabot[bot]", 1))
+  assert knowledge.is_bot(Blamed { ...by("renovate", 1), email: "1+renovate[bot]@users.example" })
+  assert not knowledge.is_bot(by("[bot] Bo", 1))
+}
+
+test "an author is found in the name or the email, without case" {
+  let files = owned("a.rs", "Rust", [by("ÑANDÚ", 1)])
+  assert list.all(files, f => knowledge.is_owned_by(f, "ñan"))
+  assert list.all(files, f => knowledge.is_owned_by(f, "X.ORG"))
+  assert not list.any(files, f => knowledge.is_owned_by(f, "ana"))
+}
+
+fn three() : [Ownership] =
+  owned("a.rs", "Rust", [by("Bo", 6), by("Ana", 4)])
+    ++ owned("b.c", "C", [by("Ana", 9)])
+    ++ owned("c.rs", "Rust", [by("Bo", 1), by("Ana", 1), by("Cy", 1)])
+
+test "files sort by the owner's share, by authors or by risk" {
+  assert (knowledge.sorted(three(), "concentration") | .path) == ["b.c", "a.rs", "c.rs"]
+  assert (knowledge.sorted(three(), "diffusion") | .path) == ["c.rs", "a.rs", "b.c"]
+  assert (knowledge.sorted(three(), "risk") | .path) == ["b.c", "a.rs", "c.rs"]
+}
+
+test "an author's holding adds up the files they own" {
+  let found = knowledge.holdings(three(), "concentration")
+  assert (found | (h => (h.author, h.files, h.lines, h.lost)))
+    == [("Bo", 2, 13, 2), ("Ana", 1, 9, 0)]
+  assert (found | .worst) == [RiskHigh, RiskCritical]
+  assert (knowledge.holdings(three(), "risk") | .author) == ["Ana", "Bo"]
+}
+
+test "an author goes by the name on the first of their files as sorted" {
+  let short = Blamed { ...by("Ana", 2), name: "Ana" }
+  let full = Blamed { ...by("Ana", 2), name: "Ana Rojas" }
+  let files = owned("a.rs", "Rust", [short, by("Bo", 1)])
+    ++ owned("b.rs", "Rust", [full, by("Bo", 1), by("Cy", 1)])
+  assert (knowledge.holdings(files, "concentration") | .author) == ["Ana"]
+  assert (knowledge.holdings(files, "diffusion") | .author) == ["Ana Rojas"]
+}
+
+test "the table says how many lost files it does not show" {
+  assert string.ends_with(
+    knowledge_report.table(three(), 1),
+    "\nFiles with knowledge loss risk (primary owner inactive): 2 (1 shown)\n  a.rs (Bo)"
+  )
+  assert knowledge_report.table(three(), 0) == "No files found for knowledge map analysis."
+  assert knowledge_report.short(three()) == "knowledge files:3 critical:1 loss_risk:2"
+}
+
+test "an author of a file has three quarters of its main author's lines" {
+  assert bus_factor.authors_of([by("Ana", 4), by("Bo", 3), by("Cy", 2)])
+    == ["ana@x.org", "bo@x.org"]
+  assert bus_factor.authors_of([]) == []
+}
+
+const FILES : [[Blamed]] =
+  [
+    [Blamed { name: "Ana", email: "ana@x.org", lines: 50, last: 0 }],
+    [Blamed { name: "Bo", email: "bo@x.org", lines: 30, last: 0 }],
+    [Blamed { name: "Cy", email: "cy@x.org", lines: 20, last: 0 }]
+  ]
+
+test "people leave, the author of the most lines first, until more than the threshold is orphaned" {
+  let half = bus_factor.compute(FILES, None, 50.0)
+  assert half.factor == 2
+  assert (half.contributors | (c => (c.author, c.orphaned)))
+    == [("Ana", Some(50.0)), ("Bo", Some(80.0)), ("Cy", None)]
+  assert bus_factor.compute(FILES, None, 49.9).factor == 1
+  assert bus_factor.compute(FILES, None, 80.0).factor == 3
+}
+
+test "those inactive have already left" {
+  let one = bus_factor.compute(FILES, Some(set.from(["bo@x.org", "cy@x.org"])), 50.0)
+  assert one.factor == 1
+  assert one.orphaned_by_inactivity == Some(50.0)
+  assert (one.contributors | (c => (c.author, c.active)))
+    == [("Bo", Some(true)), ("Ana", Some(false)), ("Cy", Some(true))]
+  let none = bus_factor.compute(FILES, Some(set.empty()), 50.0)
+  assert none.factor == 0
+  assert none.orphaned_by_inactivity == Some(100.0)
+}
+
+test "a project without lines has no bus factor to report" {
+  let empty = bus_factor.compute([], None, 50.0)
+  assert bus_factor_report.table(empty, 20, None) == "No blame data found for bus factor analysis."
+  assert bus_factor_report.short(empty)
+    == "bus-factor factor:0 threshold:50 files:0 lines:0 contributors:0"
+}
+
+fn code(argv: [String]) : Int = handle {
+  handle {
+    cli.run(argv)
+  } with Stdout {
+    print(_s, resume) -> resume(())
+  }
+} with Stderr {
+  eprint(_s, resume) -> resume(())
+  is_tty(resume) -> resume(false)
+}
+
+test "a threshold that is no share is a usage error, --risk-only without --since a failure" {
+  let threshold = (v: String) => code(["knowledge", "--bus-factor-threshold", v, "fixtures/empty"])
+  assert threshold("0") == cli.USAGE_ERROR
+  assert threshold("100") == cli.USAGE_ERROR
+  assert threshold("half") == cli.USAGE_ERROR
+  assert threshold("62.5") == 0
+  assert code(["knowledge", "--risk-only", "fixtures/empty"]) == 1
+}
+
+test "[blame] copies is read, and one that is no flag discards the file" {
+  assert (config.parse("[blame]\ncopies = false\n") |> option.map(.blame_copies)) == Some(false)
+  assert (config.parse("[walk]\n") |> option.map(.blame_copies)) == Some(true)
+  assert (config.parse("[blame]\ncopies = \"no\"\n") |> option.map(.blame_copies)) == None
+}

@@ -1,0 +1,223 @@
+# The `knowledge` command: who owns each file, what each author owns, and
+# the bus factor of the project.
+
+import ahu.cli
+import collections.set
+import time
+import km2.blame
+import km2.blame.{Blamed}
+import km2.bus_factor
+import km2.bus_factor_report
+import km2.churn
+import km2.config.{Config}
+import km2.git.{Repo}
+import km2.history
+import km2.history_report
+import km2.knowledge
+import km2.knowledge.{Ownership}
+import km2.knowledge_report
+import km2.ref_side
+import km2.sources
+import km2.walk_cli
+import km2.walk_cli.{Common}
+
+const THRESHOLD_OPTION : String = "bus-factor-threshold"
+
+const DEFAULT_THRESHOLD : Real = 50.0
+
+# The share of the code the bus factor counts to; `Err` for a value that is
+# no number or no share.
+fn threshold(c: cli.Context) : Result[Real, String] = match cli.text(c, THRESHOLD_OPTION) {
+  None -> Ok(DEFAULT_THRESHOLD)
+  Some(t) -> {
+    let invalid = "invalid value '#{t}' for '--#{THRESHOLD_OPTION} <PCT>'"
+    match string.string_to_real(t) {
+      Some(x) if x > 0.0 and x < 100.0 -> Ok(x)
+      Some(_) -> Err("#{invalid}: must be greater than 0 and less than 100")
+      None -> Err("#{invalid}: invalid float literal")
+    }
+  }
+}
+
+#[doc("km's usage error for a `--bus-factor-threshold` that is no share, when there is one.")]
+pub fn usage_error(c: cli.Context) : Option[String] = match threshold(c) {
+  Err(e) -> Some(e)
+  Ok(_) -> None
+}
+
+type OwnedFile = { ownership: Ownership, blames: [Blamed] }
+
+# The files with lines of someone who is not a bot, and who wrote them.
+fn owned(
+  repo: Repo,
+  w: Common,
+  separate: Bool,
+  copies: Bool,
+  recent: Option[Set[String]]
+) : [OwnedFile] / File + Env + Process + Stderr + Spawn {
+  let base = ref_side.directory(w.root)
+  let files = churn.code_files(w, separate)
+  let rels = files | (s => history_report.git_path(repo, base, s.path))
+  if files != [] and recent == None {
+    history_report.warn_if_shallow(repo, walk_cli.SHALLOW)
+  }
+  list.zip(list.zip(files, rels), blame.authors_or_warn(repo, rels, copies, None))
+    || (f => {
+      let ((source, rel), everyone) = f
+      let blames = everyone |? (b => not knowledge.is_bot(b))
+      match knowledge.ownership(rel, sources.refined(source).spec.name, blames, recent) {
+        Some(o) -> [OwnedFile { ownership: o, blames: blames }]
+        None -> []
+      }
+    })
+}
+
+fn bus_factor_out(
+  c: cli.Context,
+  w: Common,
+  files: [OwnedFile],
+  recent: Option[Set[String]]
+) : Result[String, String] {
+  let found = bus_factor.compute(files | .blames, recent, threshold(c)!)
+  let top = cli.integer(c, "top") ?? history_report.DEFAULT_TOP
+  bus_factor_report.rendered(w.format, found, top, cli.text(c, "since"))
+}
+
+fn shown_count(c: cli.Context, w: Common, total: Int) : Int =
+  history_report.shown_count(w.format, cli.integer(c, "top"), total)
+
+fn summary_out(
+  c: cli.Context,
+  w: Common,
+  files: [Ownership],
+  by: String
+) : Result[String, String] {
+  let all = knowledge.holdings(files, by)
+  knowledge_report.summary_rendered(
+    w.format,
+    list.take(all, shown_count(c, w, list.length(all)))
+  )
+}
+
+fn files_out(
+  c: cli.Context,
+  w: Common,
+  files: [Ownership],
+  by: String
+) : Result[String, String] {
+  let all = knowledge.sorted(files, by)
+  knowledge_report.rendered(w.format, all, shown_count(c, w, list.length(all)))
+}
+
+# The files `--author` and `--risk-only` keep.
+fn wanted(c: cli.Context, files: [Ownership]) : [Ownership] {
+  let by_author = match cli.text(c, "author") {
+    Some(name) -> files |? (f => knowledge.is_owned_by(f, name))
+    None -> files
+  }
+  if cli.boolean(c, "risk-only") { by_author |? .lost } else { by_author }
+}
+
+# When the window of `--since` starts, which `--risk-only` cannot do without.
+fn window(c: cli.Context) : Result[Option[Int], String] / Clock =
+  match cli.text(c, "since") {
+    None if cli.boolean(c, "risk-only") ->
+      Err("--risk-only needs --since to tell who is inactive (e.g. --since 1y)")
+    since -> history_report.since_option(since, time.now().secs)
+  }
+
+fn active_since(repo: Repo, since: Int) : Set[String] / Process + Stderr {
+  history_report.warn_if_shallow(repo, walk_cli.SHALLOW)
+  history.recent_authors(repo, since)
+}
+
+fn output(
+  c: cli.Context,
+  cfg: Config,
+  w: Common
+) : Result[String, String] / File + Env + Process + Stderr + Clock + Spawn {
+  let repo = history_report.repository(ref_side.directory(w.root))!
+  let recent = (window(c)!) |> option.map(since => active_since(repo, since))
+  let copies = cfg.blame_copies and (not cli.boolean(c, "no-copies"))
+  let files = owned(repo, w, cfg.separate, copies, recent)
+  let by = cli.text(c, "sort-by") ?? "concentration"
+  if cli.boolean(c, "bus-factor") {
+    bus_factor_out(c, w, files, recent)
+  } else if cli.boolean(c, "summary") {
+    summary_out(c, w, wanted(c, files | .ownership), by)
+  } else {
+    files_out(c, w, wanted(c, files | .ownership), by)
+  }
+}
+
+fn run_knowledge(
+  c: cli.Context
+) : Result[Unit, String] / File + Env + Process + Stdout + Stderr + Clock + Spawn =
+  walk_cli.walking(
+    c,
+    (cfg, w) => match output(c, cfg, w) {
+      Ok(text) -> Ok(Stdout.print(text))
+      Err(e) -> Err(e)
+    }
+  )
+
+#[doc("The `knowledge` command, with `km knowledge`'s arguments and options.")]
+pub fn command() : cli.Command[File + Env + Process + Stdout + Stderr + Clock + Ffi + Spawn] =
+  cli.command(
+    "knowledge",
+    "Analyze code ownership patterns via git blame (knowledge maps)",
+    run_knowledge
+  )
+    |> walk_cli.with_common
+    |> walk_cli.with_top
+    |> walk_cli.with_sort_by(
+      "Sort by: concentration, diffusion, or risk (default: concentration)",
+      "concentration",
+      ["concentration", "diffusion", "risk"]
+    )
+    |> cli.with_option(
+      cli.text_option(
+        "since",
+        "Only consider recent activity since this time for knowledge loss detection (e.g. 6m, 1y, 30d)"
+      )
+        |> cli.value_name("SINCE")
+    )
+    |> cli.with_option(
+      cli.boolean_option(
+        "risk-only",
+        "Show only files with knowledge loss risk (primary owner inactive)"
+      )
+    )
+    |> cli.with_option(
+      cli.boolean_option(
+        "summary",
+        "Aggregate by author: files owned, lines, languages, worst risk"
+      )
+    )
+    |> cli.with_option(
+      cli.boolean_option(
+        "bus-factor",
+        "Compute the project bus factor: how many contributors have to leave before most of the code is in files with no author left. With --since, authors inactive in that window have already left"
+      )
+    )
+    |> cli.with_option(
+      cli.text_option_with_default(
+        THRESHOLD_OPTION,
+        "Share of the code, in lines, the bus factor counts to (default: 50)",
+        "50"
+      )
+        |> cli.value_name("PCT")
+    )
+    |> cli.with_option(
+      cli.text_option(
+        "author",
+        "Show only files owned by this author (substring match, case-insensitive)"
+      )
+        |> cli.value_name("NAME")
+    )
+    |> cli.with_option(
+      cli.boolean_option(
+        "no-copies",
+        "Do not follow lines moved or copied from other files (`git blame` without `-C`): several times faster, and whoever moved the lines counts as their author"
+      )
+    )

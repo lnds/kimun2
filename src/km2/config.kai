@@ -30,7 +30,8 @@ pub type Config = {
   smells_max_lines: Option[Int],
   smells_max_params: Option[Int],
   score_model: Option[String],
-  score_fail_below: Option[String]
+  score_fail_below: Option[String],
+  blame_copies: Bool
 }
 
 #[doc("The configuration of a project without `.kimun.toml`.")]
@@ -52,7 +53,8 @@ pub const DEFAULT : Config = Config {
   smells_max_lines: None,
   smells_max_params: None,
   score_model: None,
-  score_fail_below: None
+  score_fail_below: None,
+  blame_copies: true
 }
 
 type Table = [Pair[String, TomlValue]]
@@ -75,7 +77,8 @@ const SHAPES : [(String, [(String, Shape)])] = [
     [("separate", SFlag), ("code", STexts), ("docs", STexts), ("infra", STexts), ("data", STexts)]
   ),
   ("docs", [("covers", STextMap), ("ignore", STexts)]),
-  ("walk", [("submodules", SFlag), ("gitignore", SFlag)])
+  ("walk", [("submodules", SFlag), ("gitignore", SFlag)]),
+  ("blame", [("copies", SFlag)])
 ]
 
 fn is_text(v: TomlValue) : Bool = match v {
@@ -184,7 +187,8 @@ fn of_table(root: Table) : Config =
     smells_max_lines: count(root, "smells", "max_lines"),
     smells_max_params: count(root, "smells", "max_params"),
     score_model: text(root, "score", "model"),
-    score_fail_below: text(root, "score", "fail_below")
+    score_fail_below: text(root, "score", "fail_below"),
+    blame_copies: flag(root, "blame", "copies", DEFAULT.blame_copies)
   }
 
 #[doc("Reads a configuration's text: `None` when it is not TOML or a value has the wrong type.")]

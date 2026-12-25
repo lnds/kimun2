@@ -2,6 +2,7 @@
 # `--since`, and how many rows a format lists.
 
 import date
+import text
 import km2.git
 import km2.loc_report
 import km2.git.{Repo}
@@ -19,10 +20,18 @@ pub fn day(ts: Int) : String {
 pub fn rule(width: Int) : String = string.repeat("─", width)
 
 #[doc("`s` padded with spaces on the right to `width` characters, as Rust's `{:<width}` pads.")]
-pub fn left(s: String, width: Int) : String = string.pad_right(s, width, ' ')
+pub fn left(s: String, width: Int) : String = s ++ string.repeat(" ", width - string.char_count(s))
 
 #[doc("`s` padded with spaces on the left to `width` characters, as Rust's `{:>width}` pads.")]
-pub fn right(s: String, width: Int) : String = string.pad_left(s, width, ' ')
+pub fn right(s: String, width: Int) : String = string.repeat(" ", width - string.char_count(s)) ++ s
+
+#[doc("`s` padded with spaces on the right to `width` terminal columns.")]
+pub fn left_display(s: String, width: Int) : String =
+  s ++ string.repeat(" ", width - text.display_width(s))
+
+#[doc("The largest of `xs` and `least`.")]
+pub fn widest(xs: [Int], least: Int) : Int =
+  xs |> list.foldl(least, (w, n) => if n > w { n } else { w })
 
 #[doc("km's error for a format only the CI-facing commands write.")]
 pub const CI_FORMAT_ONLY : String = loc_report.CI_FORMAT_ONLY
