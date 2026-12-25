@@ -11,7 +11,6 @@ import km2.cycom.{FileCycom}
 import km2.cycom_cli
 import km2.git
 import km2.git.{Repo}
-import km2.history
 import km2.history.{Frequency}
 import km2.history_report
 import km2.hotspots
@@ -93,20 +92,18 @@ fn run(
   # The path may be a file: its directory names the repository and the files.
   let base = ref_side.directory(w.root)
   let repo = git.with_commits(history_report.repository(base)!)!
-  history_report.warn_if_shallow(repo, walk_cli.SHALLOW)
-  let freqs = history.frequencies(repo, since)
-  if map.is_empty(freqs) {
-    Stderr.eprint(history_report.no_commits(since))
-    Ok(())
-  } else {
-    let m = metric(c, cfg)
-    let changed = churn.measured_files(w, cfg.separate)
-      |? (s => map.contains(freqs, history_report.git_path(repo, base, s.path)))
-    let files = measured(m, Common { ...w, root: base }, repo, changed)
-      || (f => hotspot(f, freqs))
-      |> hotspots.sorted(cli.text(c, "sort-by") ?? "score")
-    let shown = history_report.shown_count(w.format, cli.integer(c, "top"), list.length(files))
-    render(w.format, m, list.take(files, shown))
+  match churn.changes(repo, since) {
+    None -> Ok(())
+    Some(freqs) -> {
+      let m = metric(c, cfg)
+      let changed = churn.measured_files(w, cfg.separate)
+        |? (s => map.contains(freqs, history_report.git_path(repo, base, s.path)))
+      let files = measured(m, Common { ...w, root: base }, repo, changed)
+        || (f => hotspot(f, freqs))
+        |> hotspots.sorted(cli.text(c, "sort-by") ?? "score")
+      let shown = history_report.shown_count(w.format, cli.integer(c, "top"), list.length(files))
+      render(w.format, m, list.take(files, shown))
+    }
   }
 }
 
@@ -129,10 +126,7 @@ pub fn command() : cli.Command[File + Env + Process + Stdout + Stderr + Clock + 
       "score",
       ["score", "commits", "complexity"]
     )
-    |> cli.with_option(
-      cli.text_option("since", "Only consider commits since this time (e.g. 6m, 1y, 30d)")
-        |> cli.value_name("SINCE")
-    )
+    |> walk_cli.with_since
     |> cli.with_option(
       cli.text_option(
         "complexity",
