@@ -2,6 +2,8 @@
 
 Code metrics over syntax trees: the successor of [km (Kimün)](https://github.com/lnds/kimun), written in [kaikai](https://github.com/lnds/kaikai) and parsing with [tree-sitter](https://tree-sitter.github.io/).
 
+> **Experimental.** km2 is a work in progress: commands are missing, and output may change between versions. It is also a testing ground for kaikai, a young language that is still evolving. For everyday use and CI, use [`km`](https://github.com/lnds/kimun), which remains maintained.
+
 km2 aims to be a drop-in replacement for `km`: the same commands, flags, output formats, JSON schema and `.kimun.toml`, with better measurements wherever a syntax tree sees what a lexical reader cannot. Until it reaches parity, `km` remains the tool to use.
 
 Status: `loc`, `indent`, `dups`, `churn`, `age`, `authors`, `knowledge` and `tc` are ported, with every flag and format of their `km` counterparts. `cycom`, `cogcom`, `hal`, `mi`, `miv`, `smells` and `score` are ported for Rust, Elixir and Kaikai, which km2 parses; `km cycom`, `km cogcom`, `km hal`, `km mi`, `km miv`, `km smells` and `km score` also measure some thirty other languages, which km2 leaves out until it vendors their grammars. `report` is ported too: its lines, duplication and indentation cover every language, and its Halstead, cyclomatic and Maintainability Index sections those three. So is `hotspots`: every language by indentation, its default, and those three with `--complexity cycom` or `cogcom`. The other commands are not implemented yet.
